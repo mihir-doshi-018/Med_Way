@@ -57,7 +57,7 @@ class BackendApiService {
         'message_id': 'offline-msg',
         'role': 'assistant',
         'content':
-            "⚠️ **Offline Assistant Mode**: I am currently unable to reach the healthcare AI backend ($e).\n\n"
+            "**Offline Assistant Mode**: I am currently unable to reach the healthcare AI backend ($e).\n\n"
             "Please ensure the backend server is running. Once connection is restored, clinical knowledge queries and explanations will resume.",
         'intent': 'offline_fallback',
         'retrieved_sources': [],

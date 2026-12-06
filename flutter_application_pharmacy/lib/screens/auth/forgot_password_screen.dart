@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../services/supabase_service.dart';
+import '../../theme/app_theme.dart';
+import '../../widgets/medway_ui.dart';
 
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
@@ -50,100 +52,117 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(
-        title: const Text('Reset Password'),
-        backgroundColor: Colors.white,
-        foregroundColor: const Color(0xFF1A365D),
-        elevation: 0,
-      ),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
-          child: _emailSent
-              ? Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Icon(Icons.mark_email_read_outlined, size: 64, color: Color(0xFF2B6CB0)),
-                    const SizedBox(height: 16),
-                    const Text(
-                      'Password Reset Email Sent',
-                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF1A365D)),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'We have sent a password reset link to ${_emailController.text.trim()}. Please check your inbox.',
-                      style: const TextStyle(color: Color(0xFF718096)),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 24),
-                    ElevatedButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2B6CB0)),
-                      child: const Text('Return to Sign In', style: TextStyle(color: Colors.white)),
-                    ),
-                  ],
-                )
-              : Form(
-                  key: _formKey,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Text(
-                        'Forgot Your Password?',
-                        style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Color(0xFF1A365D)),
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Enter your registered email address and we will send you instructions to reset your password.',
-                        style: TextStyle(color: Color(0xFF718096)),
-                      ),
-                      const SizedBox(height: 28),
-
-                      if (_errorMessage != null)
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          margin: const EdgeInsets.only(bottom: 20),
-                          decoration: BoxDecoration(
-                            color: Colors.red.shade50,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: Colors.red.shade200),
-                          ),
-                          child: Text(_errorMessage!, style: TextStyle(color: Colors.red.shade800)),
-                        ),
-
-                      TextFormField(
-                        controller: _emailController,
-                        keyboardType: TextInputType.emailAddress,
-                        decoration: InputDecoration(
-                          labelText: 'Email Address',
-                          prefixIcon: const Icon(Icons.email_outlined),
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                        validator: (v) => (v == null || !v.contains('@')) ? 'Please enter a valid email' : null,
-                      ),
-                      const SizedBox(height: 24),
-
-                      ElevatedButton(
-                        onPressed: _isLoading ? null : _handleReset,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF2B6CB0),
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                        child: _isLoading
-                            ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                            : const Text('Send Reset Instructions', style: TextStyle(color: Colors.white, fontSize: 16)),
-                      ),
-                    ],
+    return AuthSplitShell(
+      onBack: () => Navigator.of(context).pop(),
+      form: _emailSent
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  width: 52,
+                  height: 52,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: AppColors.positiveSoft,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: AppColors.positiveBorder),
+                  ),
+                  child: const Icon(
+                    Icons.mark_email_read_outlined,
+                    size: 26,
+                    color: AppColors.positive,
                   ),
                 ),
-        ),
-      ),
+                const SizedBox(height: 18),
+                Text(
+                  'Password Reset Email Sent',
+                  style: AppTypography.heading(size: 24, weight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'We have sent a password reset link to ${_emailController.text.trim()}. Please check your inbox.',
+                  style: AppTypography.body(size: 14, color: AppColors.muted),
+                ),
+                const SizedBox(height: 24),
+                PillButton(
+                  label: 'Return to Sign In',
+                  variant: PillButtonVariant.ink,
+                  fullWidth: true,
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+              ],
+            )
+          : Form(
+              key: _formKey,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    width: 28,
+                    height: 1.5,
+                    alignment: Alignment.centerLeft,
+                    color: AppColors.accent,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'ACCOUNT RECOVERY',
+                    style: AppTypography.heading(
+                      size: 11,
+                      weight: FontWeight.w600,
+                      color: AppColors.accent,
+                      letterSpacing: 2.2,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Reset Your Password',
+                    style: AppTypography.heading(size: 28, weight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Enter your registered email address and we will send reset instructions.',
+                    style: AppTypography.body(size: 14, color: AppColors.muted),
+                  ),
+                  const SizedBox(height: 24),
+                  if (_errorMessage != null)
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      margin: const EdgeInsets.only(bottom: 18),
+                      decoration: BoxDecoration(
+                        color: AppColors.destructiveSoft,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppColors.destructiveBorder),
+                      ),
+                      child: Text(
+                        _errorMessage!,
+                        style: AppTypography.body(
+                          size: 13,
+                          color: AppColors.destructive,
+                        ),
+                      ),
+                    ),
+                  TextFormField(
+                    controller: _emailController,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(
+                      labelText: 'Email Address',
+                      prefixIcon: Icon(Icons.email_outlined),
+                    ),
+                    validator: (v) => (v == null || !v.contains('@'))
+                        ? 'Please enter a valid email'
+                        : null,
+                  ),
+                  const SizedBox(height: 22),
+                  PillButton(
+                    label: 'Send Reset Instructions',
+                    variant: PillButtonVariant.ink,
+                    fullWidth: true,
+                    loading: _isLoading,
+                    onPressed: _isLoading ? null : _handleReset,
+                  ),
+                ],
+              ),
+            ),
     );
   }
 }
-

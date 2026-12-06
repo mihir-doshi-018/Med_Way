@@ -1,15 +1,17 @@
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../services/backend_api_service.dart';
+import '../../theme/app_theme.dart';
+import '../../widgets/medway_ui.dart';
 
 class ClinicalDocumentsScreen extends StatefulWidget {
   const ClinicalDocumentsScreen({super.key});
 
   @override
-  State<ClinicalDocumentsScreen> createState() => _ClinicalDocumentsScreenState();
+  State<ClinicalDocumentsScreen> createState() =>
+      _ClinicalDocumentsScreenState();
 }
 
 class _ClinicalDocumentsScreenState extends State<ClinicalDocumentsScreen> {
@@ -51,7 +53,9 @@ class _ClinicalDocumentsScreenState extends State<ClinicalDocumentsScreen> {
       if (fileBytes == null) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Could not read file data. Please try again.')),
+            const SnackBar(
+              content: Text('Could not read file data. Please try again.'),
+            ),
           );
         }
         return;
@@ -59,7 +63,8 @@ class _ClinicalDocumentsScreenState extends State<ClinicalDocumentsScreen> {
 
       setState(() {
         _isUploading = true;
-        _uploadStatusText = 'Ingesting "${file.name}" & computing 768-dim embeddings...';
+        _uploadStatusText =
+            'Ingesting "${file.name}" & computing 768-dim embeddings...';
       });
 
       final res = await BackendApiService.uploadClinicalDocument(
@@ -70,8 +75,9 @@ class _ClinicalDocumentsScreenState extends State<ClinicalDocumentsScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            backgroundColor: const Color(0xFF00A896),
-            content: Text(res['message'] ?? 'Document ingested successfully into knowledge base!'),
+            content: Text(
+              res['message'] ?? 'Document ingested into knowledge base',
+            ),
           ),
         );
       }
@@ -81,7 +87,7 @@ class _ClinicalDocumentsScreenState extends State<ClinicalDocumentsScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            backgroundColor: Colors.redAccent,
+            backgroundColor: AppColors.destructive,
             content: Text('Upload failed: $e'),
           ),
         );
@@ -101,16 +107,21 @@ class _ClinicalDocumentsScreenState extends State<ClinicalDocumentsScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Delete Clinical Record?'),
-        content: Text('Are you sure you want to remove "$filename" and all associated vector chunks from your personal knowledge base?'),
+        content: Text(
+          'Are you sure you want to remove "$filename" and all associated vector chunks from your personal knowledge base?',
+        ),
         actions: [
-          TextButton(
+          PillButton(
+            label: 'Cancel',
+            variant: PillButtonVariant.outline,
+            compact: true,
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
           ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+          PillButton(
+            label: 'Delete',
+            variant: PillButtonVariant.destructive,
+            compact: true,
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete'),
           ),
         ],
       ),
@@ -129,63 +140,92 @@ class _ClinicalDocumentsScreenState extends State<ClinicalDocumentsScreen> {
     } else {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Failed to delete document. Please try again.')),
+          const SnackBar(
+            content: Text('Failed to delete document. Please try again.'),
+          ),
         );
       }
     }
   }
 
-  Color _getStatusColor(String status) {
+  StatusTone _statusTone(String status) {
     switch (status.toLowerCase()) {
       case 'completed':
-        return const Color(0xFF00A896);
+        return StatusTone.positive;
       case 'processing':
-        return Colors.orange;
+        return StatusTone.warning;
       case 'failed':
-        return Colors.redAccent;
+        return StatusTone.destructive;
       default:
-        return Colors.blueGrey;
+        return StatusTone.neutral;
     }
   }
 
-  Widget _buildStatusBadge(String status, [String? errorMessage]) {
-    final color = _getStatusColor(status);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.12),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withOpacity(0.4)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      body: Column(
         children: [
-          if (status.toLowerCase() == 'processing')
-            Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: SizedBox(
-                width: 10,
-                height: 10,
-                child: CircularProgressIndicator(strokeWidth: 2, color: color),
+          MedWayTopBar(
+            showBack: true,
+            actions: [
+              PillButton(
+                label: 'Refresh',
+                icon: Icons.refresh_rounded,
+                variant: PillButtonVariant.outline,
+                compact: true,
+                onPressed: _fetchDocuments,
               ),
-            )
-          else if (status.toLowerCase() == 'completed')
-            Padding(
-              padding: const EdgeInsets.only(right: 4),
-              child: Icon(Icons.check_circle, size: 14, color: color),
-            )
-          else if (status.toLowerCase() == 'failed')
-            Padding(
-              padding: const EdgeInsets.only(right: 4),
-              child: Icon(Icons.error_outline, size: 14, color: color),
-            ),
-          Text(
-            status.toUpperCase(),
-            style: TextStyle(
-              color: color,
-              fontSize: 11,
-              fontWeight: FontWeight.bold,
-              letterSpacing: 0.5,
+            ],
+          ),
+          Expanded(
+            child: RefreshIndicator(
+              color: AppColors.accent,
+              onRefresh: _fetchDocuments,
+              child: SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                child: PageContainer(
+                  maxWidth: 1120,
+                  bottomPadding: 48,
+                  child: SmoothReveal(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const PageHeader(
+                          overline: 'KNOWLEDGE BASE',
+                          titlePrefix: 'Clinical ',
+                          titleEmphasis: 'Documents',
+                          subtitle:
+                              'Upload lab tests, ECG notes, and discharge summaries (PDF, TXT, DOCX) to ground your AI consultations.',
+                        ),
+                        const SizedBox(height: 24),
+                        _buildFeaturedUploadPanel(),
+                        const SizedBox(height: 28),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Indexed Records (${_documents.length})',
+                              style: AppTypography.heading(
+                                size: 18,
+                                weight: FontWeight.w600,
+                              ),
+                            ),
+                            const StatusBadge(
+                              label: 'USER-SCOPED RLS',
+                              icon: Icons.lock_outline_rounded,
+                              tone: StatusTone.neutral,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        _buildDocumentsList(),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
         ],
@@ -193,295 +233,263 @@ class _ClinicalDocumentsScreenState extends State<ClinicalDocumentsScreen> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
-      appBar: AppBar(
-        title: const Text(
-          'Clinical Documents',
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-        backgroundColor: Colors.white,
-        elevation: 0.5,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: _fetchDocuments,
-            tooltip: 'Refresh list',
-          ),
-        ],
+  Widget _buildFeaturedUploadPanel() {
+    return Container(
+      padding: const EdgeInsets.all(26),
+      decoration: BoxDecoration(
+        color: AppColors.pureBlack,
+        borderRadius: BorderRadius.circular(24),
       ),
-      body: Column(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Upload banner card
-          Container(
-            margin: const EdgeInsets.all(16),
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [Color(0xFF1A365D), Color(0xFF2B6CB0)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(16),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF1A365D).withOpacity(0.2),
-                  blurRadius: 10,
-                  offset: const Offset(0, 4),
+          Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1C1917),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFF292524)),
                 ),
-              ],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+                child: const Icon(
+                  Icons.upload_file_rounded,
+                  color: AppColors.accent,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.15),
-                        borderRadius: BorderRadius.circular(12),
+                    Text(
+                      'Personal Clinical RAG Pipeline',
+                      style: AppTypography.heading(
+                        size: 19,
+                        weight: FontWeight.w600,
+                        color: AppColors.inkForeground,
                       ),
-                      child: const Icon(Icons.upload_file, color: Colors.white, size: 26),
                     ),
-                    const SizedBox(width: 14),
-                    const Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Personal Clinical RAG',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 17,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          SizedBox(height: 2),
-                          Text(
-                            'Upload lab tests, discharge summaries, or records (PDF, TXT, DOCX)',
-                            style: TextStyle(color: Colors.white70, fontSize: 12.5),
-                          ),
-                        ],
+                    const SizedBox(height: 2),
+                    Text(
+                      'Chunked, embedded at 768 dimensions via nomic-embed-text, and stored in pgvector.',
+                      style: AppTypography.body(
+                        size: 13,
+                        color: const Color(0xFFA8A29E),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 16),
-                if (_isUploading) ...[
-                  Row(
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          if (_isUploading) ...[
+            Row(
+              children: [
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: AppColors.accent,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    _uploadStatusText ?? 'Processing document...',
+                    style: AppTypography.body(
+                      size: 13,
+                      color: AppColors.inkForeground,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: const LinearProgressIndicator(
+                minHeight: 5,
+                backgroundColor: Color(0xFF292524),
+                color: AppColors.accent,
+              ),
+            ),
+          ] else
+            PillButton(
+              label: 'Upload Medical Record',
+              icon: Icons.add_rounded,
+              variant: PillButtonVariant.primary,
+              onPressed: _pickAndUploadDocument,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDocumentsList() {
+    if (_isLoading) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 48),
+        child: Center(
+          child: CircularProgressIndicator(color: AppColors.accent),
+        ),
+      );
+    }
+
+    if (_documents.isEmpty) {
+      return HoverCard(
+        backgroundColor: AppColors.cream,
+        borderRadius: 24,
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 44),
+        child: Column(
+          children: [
+            const Icon(Icons.folder_open_rounded, size: 42, color: AppColors.subtle),
+            const SizedBox(height: 12),
+            Text(
+              'No documents uploaded yet',
+              style: AppTypography.heading(size: 17, weight: FontWeight.w600),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Upload a PDF, TXT, or DOCX medical file above to make it searchable in AI consultations.',
+              textAlign: TextAlign.center,
+              style: AppTypography.body(size: 13, color: AppColors.muted),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return HoverCard(
+      borderRadius: 24,
+      padding: const EdgeInsets.all(8),
+      child: ListView.separated(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        itemCount: _documents.length,
+        separatorBuilder: (_, __) => const Divider(),
+        itemBuilder: (context, index) {
+          final doc = _documents[index];
+          final id = doc['id'] as String;
+          final filename = doc['filename'] ?? doc['file_name'] ?? 'Record';
+          final fileType = (doc['file_type'] ?? 'DOC').toString().toUpperCase();
+          final status = doc['status'] ?? doc['document_status'] ?? 'pending';
+          final errorMsg = doc['error_message'] as String?;
+          final sizeBytes = doc['file_size'] as int? ?? 0;
+          final sizeKb = (sizeBytes / 1024).toStringAsFixed(1);
+          final createdAtStr = doc['created_at'] as String?;
+
+          String dateFormatted = '';
+          if (createdAtStr != null) {
+            try {
+              final dt = DateTime.parse(createdAtStr);
+              dateFormatted = DateFormat('MMM d, yyyy  HH:mm').format(dt.toLocal());
+            } catch (_) {
+              dateFormatted = createdAtStr;
+            }
+          }
+
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: AppColors.cream,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.stone),
+                  ),
+                  child: Text(
+                    fileType,
+                    style: AppTypography.mono(
+                      size: 11,
+                      weight: FontWeight.w600,
+                      color: fileType == 'PDF'
+                          ? AppColors.destructive
+                          : AppColors.ink,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
+                      Text(
+                        filename,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.body(
+                          size: 14,
+                          weight: FontWeight.w700,
                         ),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          _uploadStatusText ?? 'Processing document...',
-                          style: const TextStyle(color: Colors.white, fontSize: 13),
+                      const SizedBox(height: 3),
+                      Text(
+                        '$dateFormatted  |  $sizeKb KB',
+                        style: AppTypography.mono(
+                          size: 11.5,
+                          color: AppColors.subtle,
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 10),
-                  const LinearProgressIndicator(
-                    backgroundColor: Colors.white24,
-                    color: Color(0xFF00A896),
-                  ),
-                ] else
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF00A896),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                      onPressed: _pickAndUploadDocument,
-                      icon: const Icon(Icons.add),
-                      label: const Text(
-                        'Upload Medical Record',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                      ),
+                ),
+                const SizedBox(width: 12),
+                StatusBadge(
+                  label: status.toUpperCase(),
+                  tone: _statusTone(status),
+                  showDot: true,
+                ),
+                if (status.toLowerCase() == 'failed' && errorMsg != null) ...[
+                  const SizedBox(width: 4),
+                  IconButton(
+                    icon: const Icon(
+                      Icons.info_outline_rounded,
+                      size: 18,
+                      color: AppColors.destructive,
                     ),
-                  ),
-              ],
-            ),
-          ),
-
-          // Document List Header
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  'Your Indexed Records (${_documents.length})',
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF2D3748),
-                  ),
-                ),
-                const Text(
-                  'Private & Encrypted',
-                  style: TextStyle(fontSize: 12, color: Color(0xFF718096)),
-                ),
-              ],
-            ),
-          ),
-
-          // Document List
-          Expanded(
-            child: _isLoading
-                ? const Center(child: CircularProgressIndicator())
-                : _documents.isEmpty
-                    ? Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.folder_open, size: 64, color: Colors.grey.shade400),
-                            const SizedBox(height: 12),
-                            const Text(
-                              'No documents uploaded yet',
-                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Color(0xFF4A5568)),
-                            ),
-                            const SizedBox(height: 6),
-                            const Text(
-                              'Upload your clinical files above to ask questions about your health.',
-                              style: TextStyle(fontSize: 13, color: Color(0xFF718096)),
-                              textAlign: TextAlign.center,
+                    tooltip: errorMsg,
+                    onPressed: () {
+                      showDialog<void>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('Ingestion Error'),
+                          content: Text(errorMsg),
+                          actions: [
+                            PillButton(
+                              label: 'Close',
+                              variant: PillButtonVariant.ink,
+                              compact: true,
+                              onPressed: () => Navigator.pop(ctx),
                             ),
                           ],
                         ),
-                      )
-                    : RefreshIndicator(
-                        onRefresh: _fetchDocuments,
-                        child: ListView.separated(
-                          padding: const EdgeInsets.all(16),
-                          itemCount: _documents.length,
-                          separatorBuilder: (_, __) => const SizedBox(height: 10),
-                          itemBuilder: (context, index) {
-                            final doc = _documents[index];
-                            final id = doc['id'] as String;
-                            final filename = doc['filename'] ?? doc['file_name'] ?? 'Record';
-                            final fileType = (doc['file_type'] ?? '').toString().toUpperCase();
-                            final status = doc['status'] ?? doc['document_status'] ?? 'pending';
-                            final errorMsg = doc['error_message'];
-                            final sizeBytes = doc['file_size'] as int? ?? 0;
-                            final sizeKb = (sizeBytes / 1024).toStringAsFixed(1);
-                            final createdAtStr = doc['created_at'];
-
-                            String dateFormatted = '';
-                            if (createdAtStr != null) {
-                              try {
-                                final dt = DateTime.parse(createdAtStr);
-                                dateFormatted = DateFormat('MMM d, yyyy • h:mm a').format(dt.toLocal());
-                              } catch (_) {
-                                dateFormatted = createdAtStr;
-                              }
-                            }
-
-                            return Container(
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: const Color(0xFFE2E8F0)),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withOpacity(0.02),
-                                    blurRadius: 4,
-                                    offset: const Offset(0, 2),
-                                  ),
-                                ],
-                              ),
-                              child: ListTile(
-                                leading: Container(
-                                  width: 44,
-                                  height: 44,
-                                  decoration: BoxDecoration(
-                                    color: fileType == 'PDF'
-                                        ? Colors.red.withOpacity(0.1)
-                                        : Colors.blue.withOpacity(0.1),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Icon(
-                                    fileType == 'PDF'
-                                        ? Icons.picture_as_pdf
-                                        : Icons.description,
-                                    color: fileType == 'PDF' ? Colors.red : Colors.blue,
-                                  ),
-                                ),
-                                title: Text(
-                                  filename,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 14.5,
-                                    color: Color(0xFF1A202C),
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                subtitle: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      '$dateFormatted • $sizeKb KB',
-                                      style: const TextStyle(fontSize: 12, color: Color(0xFF718096)),
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Row(
-                                      children: [
-                                        _buildStatusBadge(status, errorMsg),
-                                        if (status.toLowerCase() == 'failed' && errorMsg != null) ...[
-                                          const SizedBox(width: 8),
-                                          IconButton(
-                                            icon: const Icon(Icons.info_outline, size: 18, color: Colors.red),
-                                            tooltip: errorMsg,
-                                            onPressed: () {
-                                              showDialog(
-                                                context: context,
-                                                builder: (ctx) => AlertDialog(
-                                                  title: const Text('Ingestion Error'),
-                                                  content: Text(errorMsg),
-                                                  actions: [
-                                                    TextButton(
-                                                      onPressed: () => Navigator.pop(ctx),
-                                                      child: const Text('Close'),
-                                                    )
-                                                  ],
-                                                ),
-                                              );
-                                            },
-                                          ),
-                                        ]
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                                trailing: IconButton(
-                                  icon: const Icon(Icons.delete_outline, color: Colors.grey),
-                                  tooltip: 'Delete document',
-                                  onPressed: () => _deleteDocument(id, filename),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-          ),
-        ],
+                      );
+                    },
+                  ),
+                ],
+                const SizedBox(width: 6),
+                IconButton(
+                  icon: const Icon(
+                    Icons.delete_outline_rounded,
+                    size: 19,
+                    color: AppColors.subtle,
+                  ),
+                  tooltip: 'Delete document',
+                  onPressed: () => _deleteDocument(id, filename),
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
