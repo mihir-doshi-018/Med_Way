@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MedWay - Heart Rate AI Assistant</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --primary: #0284c7;
+            --primary-dark: #0369a1;
+            --primary-light: #e0f2fe;
+            --accent-red: #ef4444;
+            --accent-green: #10b981;
+            --accent-amber: #f59e0b;
+            --bg-main: #f8fafc;
+            --bg-card: #ffffff;
+            --text-main: #0f172a;
+            --text-muted: #64748b;
+            --border: #e2e8f0;
+            --shadow-sm: 0 1px 3px rgba(0,0,0,0.08);
+            --shadow-md: 0 4px 6px -1px rgba(0,0,0,0.08), 0 2px 4px -2px rgba(0,0,0,0.05);
+            --shadow-lg: 0 10px 15px -3px rgba(0,0,0,0.08), 0 4px 6px -4px rgba(0,0,0,0.04);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+            background-color: var(--bg-main);
+            color: var(--text-main);
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        /* Top Header */
+        header {
+            background: var(--bg-card);
+            border-bottom: 1px solid var(--border);
+            padding: 12px 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            box-shadow: var(--shadow-sm);
+            z-index: 10;
+        }
+
+        .header-brand {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .brand-icon {
+            width: 40px;
+            height: 40px;
+            background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-size: 20px;
+            box-shadow: 0 4px 10px rgba(2, 132, 199, 0.3);
+        }
+
+        .brand-text h1 {
+            font-size: 17px;
+            font-weight: 700;
+            color: var(--text-main);
+            letter-spacing: -0.3px;
+        }
+
+        .brand-text p {
+            font-size: 11.5px;
+            color: var(--text-muted);
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .badge-live {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            background: #ecfdf5;
+            color: #065f46;
+            padding: 2px 8px;
+            border-radius: 9999px;
+            font-size: 11px;
+            font-weight: 600;
+            border: 1px solid #a7f3d0;
+        }
+
+        .badge-live::before {
+            content: "";
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: #10b981;
+            box-shadow: 0 0 0 2px #d1fae5;
+        }
+
+        .header-meta {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .user-pill {
+            background: #e0f2fe;
+            color: #0369a1;
+            padding: 5px 12px;
+            border-radius: 8px;
+            font-size: 12px;
+            font-weight: 600;
+            border: 1px solid #bae6fd;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .model-pill {
+            background: #f1f5f9;
+            color: #475569;
+            padding: 5px 10px;
+            border-radius: 8px;
+            font-size: 11.5px;
+            font-weight: 600;
+            border: 1px solid var(--border);
+        }
+
+        /* Layout Container */
+        .app-container {
+            flex: 1;
+            display: flex;
+            overflow: hidden;
+            width: 100%;
+        }
+
+        /* Left Sidebar: Vitals & History */
+        .sidebar {
+            width: 310px;
+            background: var(--bg-card);
+            border-right: 1px solid var(--border);
+            padding: 18px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            overflow-y: auto;
+        }
+
+        .card {
+            background: #f8fafc;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 14px;
+        }
+
+        .card-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 10px;
+        }
+
+        .card-title {
+            font-size: 12px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            color: var(--text-muted);
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .vitals-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
+
+        .vital-box {
+            background: white;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 10px;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .vital-label {
+            font-size: 10.5px;
+            color: var(--text-muted);
+            margin-bottom: 2px;
+        }
+
+        .vital-val {
+            font-size: 18px;
+            font-weight: 700;
+            color: var(--text-main);
+        }
+
+        .vital-sub {
+            font-size: 9.5px;
+            color: #059669;
+            font-weight: 600;
+            margin-top: 2px;
+        }
+
+        .vital-full {
+            grid-column: span 2;
+        }
+
+        .status-chip {
+            display: inline-block;
+            background: #e0f2fe;
+            color: #0369a1;
+            font-size: 11px;
+            font-weight: 600;
+            padding: 3px 8px;
+            border-radius: 6px;
+            margin-top: 4px;
+        }
+
+        /* Chat Main Area */
+        .chat-main {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            background: #f8fafc;
+            position: relative;
+        }
+
+        .messages-container {
+            flex: 1;
+            padding: 20px 24px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        .msg-row {
+            display: flex;
+            gap: 10px;
+            max-width: 85%;
+        }
+
+        .msg-row.user {
+            align-self: flex-end;
+            flex-direction: row-reverse;
+        }
+
+        .msg-row.assistant {
+            align-self: flex-start;
+        }
+
+        .msg-avatar {
+            width: 34px;
+            height: 34px;
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 15px;
+            flex-shrink: 0;
+        }
+
+        .msg-row.user .msg-avatar {
+            background: #e2e8f0;
+            color: #334155;
+        }
+
+        .msg-row.assistant .msg-avatar {
+            background: linear-gradient(135deg, #0284c7, #0369a1);
+            color: white;
+            box-shadow: 0 2px 6px rgba(2, 132, 199, 0.3);
+        }
+
+        .msg-bubble {
+            background: white;
+            padding: 12px 16px;
+            border-radius: 12px;
+            border: 1px solid var(--border);
+            box-shadow: var(--shadow-sm);
+            font-size: 13.5px;
+            line-height: 1.6;
+            color: var(--text-main);
+        }
+
+        .msg-row.user .msg-bubble {
+            background: #0284c7;
+            color: white;
+            border-color: #0284c7;
+        }
+
+        .msg-bubble p {
+            margin-bottom: 6px;
+        }
+
+        .msg-bubble p:last-child {
+            margin-bottom: 0;
+        }
+
+        .msg-bubble ul, .msg-bubble ol {
+            margin: 6px 0 6px 18px;
+        }
+
+        .msg-bubble li {
+            margin-bottom: 3px;
+        }
+
+        .msg-bubble a {
+            color: #0284c7;
+            text-decoration: underline;
+            font-weight: 600;
+        }
+
+        .msg-row.user .msg-bubble a {
+            color: #e0f2fe;
+        }
+
+        /* Report Download Card Widget */
+        .report-download-box {
+            background: linear-gradient(135deg, #eff6ff 0%, #f0fdf4 100%);
+            border: 1.5px solid #93c5fd;
+            border-radius: 10px;
+            padding: 14px;
+            margin-top: 10px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .report-download-header {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .report-download-icon {
+            width: 36px;
+            height: 36px;
+            background: #2563eb;
+            color: white;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 18px;
+        }
+
+        .report-download-info h4 {
+            font-size: 13.5px;
+            font-weight: 700;
+            color: #1e3a8a;
+        }
+
+        .report-download-info p {
+            font-size: 11.5px;
+            color: #475569;
+        }
+
+        .btn-download-pdf {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            background: #2563eb;
+            color: white !important;
+            text-decoration: none !important;
+            padding: 9px 14px;
+            border-radius: 8px;
+            font-size: 12.5px;
+            font-weight: 600;
+            transition: all 0.2s;
+            box-shadow: 0 2px 4px rgba(37, 99, 235, 0.25);
+            align-self: flex-start;
+        }
+
+        .btn-download-pdf:hover {
+            background: #1d4ed8;
+            transform: translateY(-1px);
+        }
+
+        /* Suggestions Row */
+        .suggestions-bar {
+            padding: 8px 20px;
+            display: flex;
+            gap: 8px;
+            overflow-x: auto;
+            white-space: nowrap;
+            background: #f8fafc;
+            border-top: 1px solid var(--border);
+        }
+
+        .suggestion-chip {
+            background: white;
+            border: 1px solid #cbd5e1;
+            padding: 7px 12px;
+            border-radius: 18px;
+            font-size: 12px;
+            font-weight: 500;
+            color: #334155;
+            cursor: pointer;
+            transition: all 0.15s ease;
+            box-shadow: var(--shadow-sm);
+        }
+
+        .suggestion-chip:hover {
+            background: #f0fdf4;
+            border-color: #86efac;
+            color: #166534;
+            transform: translateY(-1px);
+        }
+
+        /* Chat Input Bar */
+        .chat-input-bar {
+            background: white;
+            border-top: 1px solid var(--border);
+            padding: 14px 20px;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
+        .input-wrapper {
+            flex: 1;
+            position: relative;
+        }
+
+        .chat-input {
+            width: 100%;
+            padding: 11px 14px;
+            border-radius: 10px;
+            border: 1.5px solid var(--border);
+            font-size: 13.5px;
+            font-family: inherit;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+
+        .chat-input:focus {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.15);
+        }
+
+        .btn-send {
+            background: var(--primary);
+            color: white;
+            border: none;
+            padding: 11px 18px;
+            border-radius: 10px;
+            font-size: 13.5px;
+            font-weight: 600;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            transition: all 0.2s;
+        }
+
+        .btn-send:hover {
+            background: var(--primary-dark);
+        }
+
+        .btn-send:disabled {
+            background: #94a3b8;
+            cursor: not-allowed;
+        }
+
+        /* Typing indicator */
+        .typing-indicator {
+            display: flex;
+            gap: 4px;
+            padding: 4px 8px;
+        }
+
+        .typing-dot {
+            width: 7px;
+            height: 7px;
+            background: #94a3b8;
+            border-radius: 50%;
+            animation: typingBounce 1.4s infinite ease-in-out;
+        }
+
+        .typing-dot:nth-child(1) { animation-delay: -0.32s; }
+        .typing-dot:nth-child(2) { animation-delay: -0.16s; }
+
+        @keyframes typingBounce {
+            0%, 80%, 100% { transform: scale(0.6); opacity: 0.5; }
+            40% { transform: scale(1); opacity: 1; }
+        }
+
+        @media (max-width: 800px) {
+            .sidebar { display: none; }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Header -->
+    <header>
+        <div class="header-brand">
+            <div class="brand-icon">💓</div>
+            <div class="brand-text">
+                <h1>MedWay Heart Rate AI Chatbot</h1>
+                <p>Personalized Supabase Telemetry RAG <span class="badge-live">Live</span></p>
+            </div>
+        </div>
+        <div class="header-meta">
+            <span class="user-pill">
+                <span>👤</span>
+                <span id="headerPatient">Patient: Loading...</span>
+            </span>
+            <span class="model-pill">⚡ qwen2.5-coder:14b</span>
+            <span class="model-pill">🔍 nomic-embed-text:latest</span>
+        </div>
+    </header>
+
+    <!-- Main Container -->
+    <div class="app-container">
+
+        <!-- Sidebar -->
+        <aside class="sidebar">
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title">💓 Heart Rate Telemetry</span>
+                </div>
+                <div class="vitals-grid">
+                    <div class="vital-box">
+                        <span class="vital-label">Yesterday's Avg HR</span>
+                        <span class="vital-val" id="sb-avg-hr">72.4</span>
+                        <span class="vital-sub">BPM (Normal)</span>
+                    </div>
+                    <div class="vital-box">
+                        <span class="vital-label">Resting BPM</span>
+                        <span class="vital-val" id="sb-resting-hr">63.5</span>
+                        <span class="vital-sub">Basal Quiescent</span>
+                    </div>
+                    <div class="vital-box vital-full">
+                        <span class="vital-label">Telemetry Nadir & Peak</span>
+                        <span class="vital-val" id="sb-min-max" style="font-size: 15px;">61 - 95 BPM</span>
+                        <span class="status-chip" id="sb-rhythm">Normal Sinus Rhythm (60-100 BPM)</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title">🗄️ Supabase Connected</span>
+                </div>
+                <p style="font-size: 12px; color: #475569; line-height: 1.5;">
+                    Connected to <code>heart_rate_readings</code>. Telemetry queries strictly isolate and retrieve sensor measurements logged for your account.
+                </p>
+                <div style="font-size: 11px; color: #64748b; margin-top: 6px;" id="sidebarUserId">
+                    User: Personalized
+                </div>
+            </div>
+
+            <div class="card" style="margin-top: auto;">
+                <div class="card-header">
+                    <span class="card-title">🔒 Private RAG</span>
+                </div>
+                <p style="font-size: 11.5px; color: #64748b; line-height: 1.4;">
+                    Local Ollama execution strictly protects your personal cardiac telemetry.
+                </p>
+            </div>
+        </aside>
+
+        <!-- Chat Area -->
+        <main class="chat-main">
+            <div class="messages-container" id="messagesList">
+                <!-- Welcome Message -->
+                <div class="msg-row assistant">
+                    <div class="msg-avatar">💓</div>
+                    <div class="msg-bubble">
+                        <p><strong>Hello! I am your MedWay Heart Rate AI Health Assistant.</strong></p>
+                        <p>I am connected directly to your <strong>Supabase sensor telemetry</strong> and medical documents.</p>
+                        <ul style="margin: 6px 0 6px 18px;">
+                            <li>Ask: <em>"What was my heart rate yesterday?"</em> to compute your 24-hour average</li>
+                            <li>Ask about your <strong>resting BPM</strong> or minimum / peak heart rates</li>
+                            <li>Request a <strong>downloadable clinical PDF report</strong> of your heart rate trends</li>
+                        </ul>
+                        <p>How can I assist with your cardiac telemetry today?</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Quick Suggestions -->
+            <div class="suggestions-bar">
+                <div class="suggestion-chip" onclick="sendQuickPrompt('What was my heart rate yesterday?')">
+                    🩺 Average Heart Rate Yesterday
+                </div>
+                <div class="suggestion-chip" onclick="sendQuickPrompt('What was my resting heart rate yesterday?')">
+                    📉 Resting BPM Analysis
+                </div>
+                <div class="suggestion-chip" onclick="sendQuickPrompt('What was my peak and minimum heart rate yesterday?')">
+                    📈 Min & Peak Nadir
+                </div>
+                <div class="suggestion-chip" onclick="sendQuickPrompt('Generate a clinical report of my heart rate values')">
+                    📄 Generate Heart Rate Report (PDF)
+                </div>
+            </div>
+
+            <!-- Chat Input -->
+            <div class="chat-input-bar">
+                <div class="input-wrapper">
+                    <input 
+                        type="text" 
+                        class="chat-input" 
+                        id="chatInput" 
+                        placeholder="Ask about yesterday's heart rate, resting BPM, or request a report..." 
+                        autocomplete="off"
+                        onkeydown="if(event.key==='Enter') sendMessage()"
+                    >
+                </div>
+                <button class="btn-send" id="btnSend" onclick="sendMessage()">
+                    <span>Send</span>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                        <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"></path>
+                    </svg>
+                </button>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        // Parse user personalization from URL query parameters
+        const urlParams = new URLSearchParams(window.location.search);
+        const currentUserId = urlParams.get('user_id') || localStorage.getItem('medway_user_id') || '00000000-0000-0000-0000-000000000000';
+        const currentUserName = urlParams.get('user_name') || urlParams.get('name') || 'Patient';
+
+        // Update UI with personalized user context
+        document.getElementById('headerPatient').textContent = currentUserName;
+        document.getElementById('sidebarUserId').textContent = 'User ID: ' + currentUserId.substring(0, 13) + '...';
+
+        let sessionId = null;
+        const messagesList = document.getElementById("messagesList");
+        const chatInput = document.getElementById("chatInput");
+        const btnSend = document.getElementById("btnSend");
+
+        function sendQuickPrompt(promptText) {
+            chatInput.value = promptText;
+            sendMessage();
+        }
+
+        function appendMessage(role, content, reportData = null) {
+            const row = document.createElement("div");
+            row.className = `msg-row ${role}`;
+
+            const avatar = document.createElement("div");
+            avatar.className = "msg-avatar";
+            avatar.innerHTML = role === "user" ? "👤" : "💓";
+
+            const bubble = document.createElement("div");
+            bubble.className = "msg-bubble";
+
+            // Basic Markdown formatting
+            let formatted = content
+                .replace(/\n\n/g, "<br><br>")
+                .replace(/\n/g, "<br>")
+                .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
+                .replace(/\*(.*?)\*/g, "<em>$1</em>")
+                .replace(/\[(.*?)\]\((.*?)\)/g, '<a href="$2" target="_blank">$1</a>');
+
+            bubble.innerHTML = formatted;
+
+            // If a report download card exists
+            if (reportData && reportData.download_url) {
+                const reportCard = document.createElement("div");
+                reportCard.className = "report-download-box";
+                reportCard.innerHTML = `
+                    <div class="report-download-header">
+                        <div class="report-download-icon">📄</div>
+                        <div class="report-download-info">
+                            <h4>Clinical Heart Rate Telemetry Report</h4>
+                            <p>Report ID: ${reportData.report_id || 'Compiled'} • Format: PDF</p>
+                        </div>
+                    </div>
+                    <a href="${reportData.download_url}" target="_blank" class="btn-download-pdf">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                            <polyline points="7 10 12 15 17 10"></polyline>
+                            <line x1="12" y1="15" x2="12" y2="3"></line>
+                        </svg>
+                        Download Report (PDF)
+                    </a>
+                `;
+                bubble.appendChild(reportCard);
+            }
+
+            row.appendChild(avatar);
+            row.appendChild(bubble);
+            messagesList.appendChild(row);
+            messagesList.scrollTop = messagesList.scrollHeight;
+            return row;
+        }
+
+        function showTypingIndicator() {
+            const row = document.createElement("div");
+            row.className = "msg-row assistant";
+            row.id = "typingIndicator";
+
+            const avatar = document.createElement("div");
+            avatar.className = "msg-avatar";
+            avatar.innerHTML = "💓";
+
+            const bubble = document.createElement("div");
+            bubble.className = "msg-bubble";
+            bubble.innerHTML = `
+                <div class="typing-indicator">
+                    <div class="typing-dot"></div>
+                    <div class="typing-dot"></div>
+                    <div class="typing-dot"></div>
+                </div>
+            `;
+
+            row.appendChild(avatar);
+            row.appendChild(bubble);
+            messagesList.appendChild(row);
+            messagesList.scrollTop = messagesList.scrollHeight;
+        }
+
+        function removeTypingIndicator() {
+            const ind = document.getElementById("typingIndicator");
+            if (ind) ind.remove();
+        }
+
+        async function sendMessage() {
+            const text = chatInput.value.trim();
+            if (!text) return;
+
+            // Clear input & disable send
+            chatInput.value = "";
+            btnSend.disabled = true;
+
+            appendMessage("user", text);
+            showTypingIndicator();
+
+            try {
+                const response = await fetch("/api/chat", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({
+                        message: text,
+                        session_id: sessionId,
+                        user_id: currentUserId
+                    })
+                });
+
+                removeTypingIndicator();
+
+                if (!response.ok) {
+                    const err = await response.json().catch(() => ({}));
+                    appendMessage("assistant", "⚠️ Error processing request: " + (err.detail || "Server error"));
+                    btnSend.disabled = false;
+                    return;
+                }
+
+                const data = await response.json();
+                if (data.session_id) sessionId = data.session_id;
+
+                // Update sidebar heart rate metrics
+                if (data.heart_rate_summary) {
+                    const hr = data.heart_rate_summary;
+                    if (hr.previous_day_average_bpm) {
+                        document.getElementById("sb-avg-hr").textContent = hr.previous_day_average_bpm;
+                    }
+                    if (hr.resting_hr_estimate) {
+                        document.getElementById("sb-resting-hr").textContent = hr.resting_hr_estimate;
+                    }
+                    if (hr.previous_day_min_bpm && hr.previous_day_max_bpm) {
+                        document.getElementById("sb-min-max").textContent = `${hr.previous_day_min_bpm} - ${hr.previous_day_max_bpm} BPM`;
+                    }
+                    if (hr.rhythm_status) {
+                        document.getElementById("sb-rhythm").textContent = hr.rhythm_status;
+                    }
+                }
+
+                appendMessage("assistant", data.content || data.answer || "No response received.", {
+                    download_url: data.download_url,
+                    report_id: data.report_id
+                });
+
+            } catch (e) {
+                removeTypingIndicator();
+                appendMessage("assistant", "⚠️ Connection error: " + e.message);
+            } finally {
+                btnSend.disabled = false;
+                chatInput.focus();
+            }
+        }
+    </script>
+</body>
+</html>
