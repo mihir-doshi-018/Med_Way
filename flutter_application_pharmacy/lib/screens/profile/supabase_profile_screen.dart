@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../services/supabase_service.dart';
-import '../auth/supabase_signin_screen.dart';
+import '../../theme/app_theme.dart';
+import '../../widgets/medway_ui.dart';
 import '../documents/clinical_documents_screen.dart';
 
 class SupabaseProfileScreen extends StatefulWidget {
@@ -54,14 +55,23 @@ class _SupabaseProfileScreenState extends State<SupabaseProfileScreen> {
 
   Future<void> _saveProfile() async {
     final user = supabaseService.currentUser;
-    if (user == null) return;
+    if (user == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Sign in with a patient account to save profile changes.'),
+        ),
+      );
+      return;
+    }
 
     setState(() => _isSaving = true);
     try {
       await supabaseService.updateUserProfile(
         userId: user.id,
         fullName: _nameController.text.trim(),
-        dateOfBirth: _dobController.text.trim().isNotEmpty ? _dobController.text.trim() : null,
+        dateOfBirth: _dobController.text.trim().isNotEmpty
+            ? _dobController.text.trim()
+            : null,
         sex: _selectedSex,
       );
 
@@ -81,187 +91,276 @@ class _SupabaseProfileScreenState extends State<SupabaseProfileScreen> {
     }
   }
 
-  Future<void> _handleSignOut() async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Confirm Sign Out'),
-        content: const Text('Are you sure you want to log out of MedWay?'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Sign Out', style: TextStyle(color: Colors.red)),
-          ),
-        ],
-      ),
-    );
-
-    if (confirm == true) {
-      await supabaseService.signOut();
-      if (mounted) {
-        Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const SupabaseSignInScreen()),
-          (route) => false,
-        );
-      }
-    }
+  String _initial() {
+    final name = _nameController.text.trim().isNotEmpty
+        ? _nameController.text.trim()
+        : widget.userName.trim();
+    if (name.isEmpty) return 'P';
+    return name[0].toUpperCase();
   }
 
   @override
   Widget build(BuildContext context) {
+    final displayName = _nameController.text.isNotEmpty
+        ? _nameController.text
+        : widget.userName;
+
     return Scaffold(
-      backgroundColor: const Color(0xFFF7FAFC),
-      appBar: AppBar(
-        title: const Text('Patient Profile', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Color(0xFF1A365D))),
-        backgroundColor: Colors.white,
-        elevation: 0.5,
-      ),
+      backgroundColor: AppColors.background,
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator(color: Color(0xFF2B6CB0)))
+          ? const Center(
+              child: CircularProgressIndicator(color: AppColors.accent),
+            )
           : SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // Profile Avatar Card
-                  Container(
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                    ),
-                    child: Column(
-                      children: [
-                        CircleAvatar(
-                          radius: 36,
-                          backgroundColor: const Color(0xFF2B6CB0).withOpacity(0.12),
-                          child: const Icon(Icons.person, size: 40, color: Color(0xFF2B6CB0)),
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          _nameController.text.isNotEmpty ? _nameController.text : widget.userName,
-                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF1A365D)),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(_email.isNotEmpty ? _email : "Authenticated User", style: const TextStyle(color: Color(0xFF718096), fontSize: 13)),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-
-                  // Profile Details Form
-                  Container(
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Personal Health Information',
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF1A365D)),
-                        ),
-                        const SizedBox(height: 16),
-                        TextFormField(
-                          controller: _nameController,
-                          decoration: InputDecoration(
-                            labelText: 'Full Name',
-                            prefixIcon: const Icon(Icons.badge_outlined),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        TextFormField(
-                          controller: _dobController,
-                          decoration: InputDecoration(
-                            labelText: 'Date of Birth (YYYY-MM-DD)',
-                            prefixIcon: const Icon(Icons.calendar_today_outlined),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        DropdownButtonFormField<String>(
-                          value: _selectedSex,
-                          decoration: InputDecoration(
-                            labelText: 'Biological Sex',
-                            prefixIcon: const Icon(Icons.transgender_outlined),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                          items: const [
-                            DropdownMenuItem(value: 'unspecified', child: Text('Prefer not to say')),
-                            DropdownMenuItem(value: 'male', child: Text('Male')),
-                            DropdownMenuItem(value: 'female', child: Text('Female')),
-                            DropdownMenuItem(value: 'other', child: Text('Other')),
-                          ],
-                          onChanged: (val) {
-                            if (val != null) setState(() => _selectedSex = val);
-                          },
-                        ),
-                        const SizedBox(height: 20),
-                        ElevatedButton(
-                          onPressed: _isSaving ? null : _saveProfile,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF2B6CB0),
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                          child: Center(
-                            child: _isSaving
-                                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                                : const Text('Save Changes', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-
-                  // Clinical Records Navigation
-                  Container(
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                    ),
-                    child: ListTile(
-                      leading: const CircleAvatar(
-                        backgroundColor: Color(0xFFE6FFFA),
-                        child: Icon(Icons.folder_shared, color: Color(0xFF00A896)),
+              child: PageContainer(
+                maxWidth: 1180,
+                bottomPadding: 40,
+                child: SmoothReveal(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const PageHeader(
+                        overline: 'ACCOUNT & RECORDS',
+                        titlePrefix: 'Patient ',
+                        titleEmphasis: 'Profile',
+                        subtitle:
+                            'Manage your patient identity, demographic context for clinical RAG, and uploaded medical records.',
                       ),
-                      title: const Text('Clinical Records & Documents', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                      subtitle: const Text('Manage uploaded PDF, TXT & lab records for RAG', style: TextStyle(fontSize: 12, color: Colors.grey)),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(builder: (_) => const ClinicalDocumentsScreen()),
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 16),
+                      const SizedBox(height: 28),
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final isWide = constraints.maxWidth >= 900;
+                          final leftCol = Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _buildIdentityCard(displayName),
+                              const SizedBox(height: 18),
+                              _buildDocumentsLinkCard(),
+                            ],
+                          );
+                          final rightCol = _buildFormCard();
 
-                  // Sign Out Button
-                  OutlinedButton.icon(
-                    onPressed: _handleSignOut,
-                    icon: const Icon(Icons.logout, color: Colors.red),
-                    label: const Text('Sign Out', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      side: const BorderSide(color: Colors.red),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    ),
+                          if (isWide) {
+                            return Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(flex: 5, child: leftCol),
+                                const SizedBox(width: 28),
+                                Expanded(flex: 7, child: rightCol),
+                              ],
+                            );
+                          }
+
+                          return Column(
+                            children: [
+                              leftCol,
+                              const SizedBox(height: 20),
+                              rightCol,
+                            ],
+                          );
+                        },
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 24),
-                ],
+                ),
               ),
             ),
     );
   }
-}
 
+  Widget _buildIdentityCard(String displayName) {
+    return Container(
+      padding: const EdgeInsets.all(28),
+      decoration: BoxDecoration(
+        color: AppColors.pureBlack,
+        borderRadius: BorderRadius.circular(28),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Container(
+                width: 56,
+                height: 56,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: AppColors.accent,
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Text(
+                  _initial(),
+                  style: AppTypography.heading(
+                    size: 24,
+                    weight: FontWeight.w700,
+                    color: AppColors.inkForeground,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1C1917),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: const Color(0xFF292524)),
+                ),
+                child: Text(
+                  _email.isNotEmpty ? 'AUTHENTICATED' : 'DEMO SESSION',
+                  style: AppTypography.mono(
+                    size: 10.5,
+                    weight: FontWeight.w600,
+                    color: AppColors.accent,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 22),
+          Text(
+            displayName,
+            style: AppTypography.heading(
+              size: 24,
+              weight: FontWeight.w600,
+              color: AppColors.inkForeground,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            _email.isNotEmpty ? _email : 'Preview / Local Session',
+            style: AppTypography.mono(
+              size: 13,
+              color: const Color(0xFFA8A29E),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFormCard() {
+    return HoverCard(
+      borderRadius: 24,
+      padding: const EdgeInsets.all(28),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Personal Health Information',
+            style: AppTypography.heading(size: 19, weight: FontWeight.w600),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Used to personalize clinical reference ranges and PDF report headers.',
+            style: AppTypography.body(size: 13, color: AppColors.muted),
+          ),
+          const SizedBox(height: 22),
+          TextFormField(
+            controller: _nameController,
+            decoration: const InputDecoration(
+              labelText: 'Full Name',
+              prefixIcon: Icon(Icons.badge_outlined),
+            ),
+          ),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: _dobController,
+            decoration: const InputDecoration(
+              labelText: 'Date of Birth (YYYY-MM-DD)',
+              prefixIcon: Icon(Icons.calendar_today_outlined),
+            ),
+          ),
+          const SizedBox(height: 16),
+          DropdownButtonFormField<String>(
+            initialValue: _selectedSex,
+            decoration: const InputDecoration(
+              labelText: 'Biological Sex',
+              prefixIcon: Icon(Icons.person_outline_rounded),
+            ),
+            items: const [
+              DropdownMenuItem(value: 'unspecified', child: Text('Prefer not to say')),
+              DropdownMenuItem(value: 'male', child: Text('Male')),
+              DropdownMenuItem(value: 'female', child: Text('Female')),
+              DropdownMenuItem(value: 'other', child: Text('Other')),
+            ],
+            onChanged: (val) {
+              if (val != null) setState(() => _selectedSex = val);
+            },
+          ),
+          const SizedBox(height: 24),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              PillButton(
+                label: 'Save Changes',
+                icon: Icons.check_rounded,
+                variant: PillButtonVariant.ink,
+                loading: _isSaving,
+                onPressed: _isSaving ? null : _saveProfile,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDocumentsLinkCard() {
+    return HoverCard(
+      liftOnHover: true,
+      borderRadius: 24,
+      padding: const EdgeInsets.all(22),
+      onTap: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => const ClinicalDocumentsScreen(),
+          ),
+        );
+      },
+      child: Row(
+        children: [
+          Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: AppColors.cream,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppColors.stone),
+            ),
+            child: const Icon(
+              Icons.folder_shared_outlined,
+              color: AppColors.accent,
+              size: 22,
+            ),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Clinical Records & Documents',
+                  style: AppTypography.heading(
+                    size: 16,
+                    weight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  'Manage uploaded PDF, TXT & DOCX files for RAG',
+                  style: AppTypography.body(size: 13, color: AppColors.muted),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          const Icon(Icons.arrow_forward_rounded, size: 18, color: AppColors.muted),
+        ],
+      ),
+    );
+  }
+}

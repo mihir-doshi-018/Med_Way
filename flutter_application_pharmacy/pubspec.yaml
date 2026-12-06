@@ -102,9 +102,51 @@ flutter:
   - assets/article15.jpg
   - assets/medway_logo1.png
   - assets/fonts/Roboto-Regular.ttf
+  - assets/fonts/Outfit-Light.ttf
+  - assets/fonts/Outfit-Regular.ttf
+  - assets/fonts/Outfit-Medium.ttf
+  - assets/fonts/Outfit-SemiBold.ttf
+  - assets/fonts/Outfit-Bold.ttf
+  - assets/fonts/Manrope-Regular.ttf
+  - assets/fonts/Manrope-Medium.ttf
+  - assets/fonts/Manrope-SemiBold.ttf
+  - assets/fonts/Manrope-Bold.ttf
+  - assets/fonts/JetBrainsMono-Regular.ttf
+  - assets/fonts/JetBrainsMono-Medium.ttf
+  - assets/fonts/JetBrainsMono-SemiBold.ttf
   - assets/icons/my_icon1.png
   - assets/alert.mp3
   fonts:
+    - family: Outfit
+      fonts:
+        - asset: assets/fonts/Outfit-Light.ttf
+          weight: 300
+        - asset: assets/fonts/Outfit-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Outfit-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Outfit-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Outfit-Bold.ttf
+          weight: 700
+    - family: Manrope
+      fonts:
+        - asset: assets/fonts/Manrope-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Manrope-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Manrope-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Manrope-Bold.ttf
+          weight: 700
+    - family: JetBrainsMono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/JetBrainsMono-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/JetBrainsMono-SemiBold.ttf
+          weight: 600
     - family: Roboto
       fonts:
         - asset: assets/fonts/Roboto-Regular.ttf

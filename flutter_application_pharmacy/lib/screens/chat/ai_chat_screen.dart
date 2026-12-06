@@ -1,16 +1,16 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
-// ignore: avoid_web_libraries_in_flutter
-import 'dart:ui_web' as ui_web;
-// ignore: avoid_web_libraries_in_flutter
-import 'dart:html' as html;
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../config/app_config.dart';
 import '../../services/backend_api_service.dart';
+import '../../theme/app_theme.dart';
+import '../../widgets/medway_ui.dart';
 import '../documents/clinical_documents_screen.dart';
 import '../reports/enhanced_reports_screen.dart';
+import 'chatbot_iframe_stub.dart'
+    if (dart.library.html) 'chatbot_iframe_web.dart' as iframe_helper;
 
 class ChatMessageItem {
   final String role; // 'user' | 'assistant'
@@ -43,43 +43,34 @@ class _AiChatScreenState extends State<AiChatScreen> {
   final ScrollController _scrollController = ScrollController();
 
   final List<ChatMessageItem> _messages = [];
+  List<Map<String, dynamic>> _sessions = [];
+  bool _sessionsLoading = false;
   bool _isLoading = false;
   String? _currentSessionId;
-  String _sessionTitle = 'Heart Rate Assistant';
-  bool _useEmbeddedWeb = kIsWeb;
+  String _sessionTitle = 'Heart Rate Consultation';
+  bool _useEmbeddedWeb = false;
   String? _viewType;
+
+  final List<String> _suggestedPrompts = const [
+    'What was my heart rate yesterday?',
+    'What is my resting heart rate estimate?',
+    'Show my peak and minimum heart rate yesterday',
+    'Generate a clinical report of my heart rate values',
+  ];
 
   String get _chatbotUrl {
     final user = Supabase.instance.client.auth.currentUser;
     final userId = user?.id ?? '00000000-0000-0000-0000-000000000000';
-    final encodedName = Uri.encodeComponent(widget.userName.isNotEmpty ? widget.userName : 'Patient');
+    final encodedName =
+        Uri.encodeComponent(widget.userName.isNotEmpty ? widget.userName : 'Patient');
     return '${AppConfig.backendUrl}/chatbot?user_id=$userId&user_name=$encodedName';
   }
 
   void _initWebIframe() {
     if (kIsWeb) {
-      final viewType = 'medway-chatbot-frame-${DateTime.now().millisecondsSinceEpoch}';
-      _viewType = viewType;
-      ui_web.platformViewRegistry.registerViewFactory(
-        viewType,
-        (int viewId) {
-          final iframe = html.IFrameElement()
-            ..src = _chatbotUrl
-            ..style.border = 'none'
-            ..style.height = '100%'
-            ..style.width = '100%';
-          return iframe;
-        },
-      );
+      _viewType = iframe_helper.registerChatbotIframe(_chatbotUrl);
     }
   }
-
-  final List<String> _suggestedPrompts = [
-    "What was my heart rate yesterday?",
-    "What is my resting heart rate estimate?",
-    "Show my peak and minimum heart rate yesterday",
-    "Generate a clinical report of my heart rate values",
-  ];
 
   @override
   void initState() {
@@ -89,12 +80,13 @@ class _AiChatScreenState extends State<AiChatScreen> {
       ChatMessageItem(
         role: 'assistant',
         content:
-            "Hello **${widget.userName}**! I am your Personalized Heart Rate AI Assistant.\n\n"
-            "I am connected directly to your **Supabase sensor telemetry** (`heart_rate_readings`) and medical documents.\n\n"
-            "Ask me about your **yesterday's average heart rate**, resting BPM, peak nadirs, or ask me to generate your clinical report.",
+            "Hello **${widget.userName}**. I am your MedWay Clinical Assistant.\n\n"
+            "I query your **Supabase sensor telemetry** (`heart_rate_readings`) and indexed medical documents.\n\n"
+            "Ask about your **yesterday's average heart rate**, resting BPM, peak nadirs, or request a physician-ready clinical report.",
         timestamp: DateTime.now(),
       ),
     );
+    _loadSessions();
   }
 
   @override
@@ -104,13 +96,28 @@ class _AiChatScreenState extends State<AiChatScreen> {
     super.dispose();
   }
 
+  Future<void> _loadSessions() async {
+    if (!mounted) return;
+    setState(() => _sessionsLoading = true);
+    try {
+      final list = await BackendApiService.getChatSessions();
+      if (mounted) {
+        setState(() => _sessions = list);
+      }
+    } catch (_) {
+      // Ignore if backend is offline
+    } finally {
+      if (mounted) setState(() => _sessionsLoading = false);
+    }
+  }
+
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
         _scrollController.animateTo(
           _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
+          duration: const Duration(milliseconds: 280),
+          curve: AppCurves.glide,
         );
       }
     });
@@ -138,11 +145,15 @@ class _AiChatScreenState extends State<AiChatScreen> {
         sessionId: _currentSessionId,
       );
 
-      _currentSessionId = res['session_id'];
+      final nextSessionId = res['session_id'] as String?;
+      if (nextSessionId != null && nextSessionId != _currentSessionId) {
+        _currentSessionId = nextSessionId;
+        _loadSessions();
+      }
 
       final assistantMsg = ChatMessageItem(
         role: 'assistant',
-        content: res['content'] ?? res['answer'] ?? "No response generated.",
+        content: res['content'] ?? res['answer'] ?? 'No response generated.',
         timestamp: DateTime.now(),
         intent: res['intent'],
         sources: res['sources'] ?? res['retrieved_sources'],
@@ -161,7 +172,8 @@ class _AiChatScreenState extends State<AiChatScreen> {
           _messages.add(
             ChatMessageItem(
               role: 'assistant',
-              content: "⚠️ Error contacting AI Assistant: $e\nPlease tap below to retry.",
+              content:
+                  'Error contacting AI Assistant: $e\nPlease verify the FastAPI backend is running and try again.',
               timestamp: DateTime.now(),
             ),
           );
@@ -174,105 +186,16 @@ class _AiChatScreenState extends State<AiChatScreen> {
     }
   }
 
-  void _showSessionSelector() async {
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) {
-        return FutureBuilder<List<Map<String, dynamic>>>(
-          future: BackendApiService.getChatSessions(),
-          builder: (context, snapshot) {
-            return Container(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'Chat Sessions',
-                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                      ),
-                      TextButton.icon(
-                        icon: const Icon(Icons.add, size: 18),
-                        label: const Text('New Session'),
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          _startNewSession();
-                        },
-                      ),
-                    ],
-                  ),
-                  const Divider(),
-                  if (snapshot.connectionState == ConnectionState.waiting)
-                    const Center(child: Padding(padding: EdgeInsets.all(20), child: CircularProgressIndicator()))
-                  else if (snapshot.hasError || !snapshot.hasData || snapshot.data!.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 24),
-                      child: Center(child: Text('No previous chat sessions found.', style: TextStyle(color: Colors.grey))),
-                    )
-                  else
-                    Flexible(
-                      child: ListView.builder(
-                        shrinkWrap: true,
-                        itemCount: snapshot.data!.length,
-                        itemBuilder: (context, idx) {
-                          final session = snapshot.data![idx];
-                          final sId = session['id'] as String;
-                          final title = session['title'] ?? 'Clinical Consultation';
-                          final isCurrent = sId == _currentSessionId;
-
-                          return ListTile(
-                            leading: Icon(
-                              isCurrent ? Icons.chat_bubble : Icons.chat_bubble_outline,
-                              color: isCurrent ? const Color(0xFF00A896) : Colors.grey,
-                            ),
-                            title: Text(
-                              title,
-                              style: TextStyle(
-                                fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal,
-                                color: isCurrent ? const Color(0xFF00A896) : Colors.black87,
-                              ),
-                            ),
-                            trailing: IconButton(
-                              icon: const Icon(Icons.delete_outline, size: 18, color: Colors.grey),
-                              onPressed: () async {
-                                final nav = Navigator.of(ctx);
-                                await BackendApiService.deleteChatSession(sId);
-                                nav.pop();
-                                if (mounted) _showSessionSelector();
-                              },
-                            ),
-                            onTap: () {
-                              Navigator.pop(ctx);
-                              _loadSession(sId, title);
-                            },
-                          );
-                        },
-                      ),
-                    ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
   Future<void> _startNewSession() async {
     setState(() {
       _messages.clear();
       _currentSessionId = null;
-      _sessionTitle = 'Clinical Consultation';
+      _sessionTitle = 'Heart Rate Consultation';
       _messages.add(
         ChatMessageItem(
           role: 'assistant',
-          content: "Started a new consultation session. How can I assist you with your health records today?",
+          content:
+              'Started a new consultation session. Ask a question about your cardiac telemetry or uploaded clinical records.',
           timestamp: DateTime.now(),
         ),
       );
@@ -295,7 +218,8 @@ class _AiChatScreenState extends State<AiChatScreen> {
             ChatMessageItem(
               role: m['role'] ?? 'assistant',
               content: m['content'] ?? m['message'] ?? '',
-              timestamp: DateTime.tryParse(m['created_at'] ?? '') ?? DateTime.now(),
+              timestamp:
+                  DateTime.tryParse(m['created_at'] ?? '') ?? DateTime.now(),
               sources: m['metadata']?['retrieved_context'],
             ),
           );
@@ -304,7 +228,7 @@ class _AiChatScreenState extends State<AiChatScreen> {
           _messages.add(
             ChatMessageItem(
               role: 'assistant',
-              content: "Resumed session: **$title**.",
+              content: 'Resumed session: **$title**.',
               timestamp: DateTime.now(),
             ),
           );
@@ -315,244 +239,534 @@ class _AiChatScreenState extends State<AiChatScreen> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    if (kIsWeb && _useEmbeddedWeb && _viewType != null) {
-      return Scaffold(
-        backgroundColor: const Color(0xFFF7FAFC),
-        appBar: AppBar(
-          title: Row(
+  Future<void> _deleteSession(String sessionId) async {
+    await BackendApiService.deleteChatSession(sessionId);
+    if (_currentSessionId == sessionId) {
+      await _startNewSession();
+    }
+    await _loadSessions();
+  }
+
+  void _openDocumentsScreen() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const ClinicalDocumentsScreen()),
+    );
+  }
+
+  void _showSessionSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        return Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                padding: const EdgeInsets.all(6),
-                decoration: const BoxDecoration(
-                  color: Color(0xFFEFF6FF),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(Icons.favorite, size: 20, color: Color(0xFF0284C7)),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Conversations',
+                    style: AppTypography.heading(size: 18, weight: FontWeight.w600),
+                  ),
+                  PillButton(
+                    label: 'New',
+                    icon: Icons.add_rounded,
+                    compact: true,
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _startNewSession();
+                    },
+                  ),
+                ],
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Heart Rate AI Assistant',
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+              const SizedBox(height: 12),
+              const Divider(),
+              if (_sessionsLoading)
+                const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Center(
+                    child: CircularProgressIndicator(color: AppColors.accent),
+                  ),
+                )
+              else if (_sessions.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 24),
+                  child: Center(
+                    child: Text(
+                      'No previous chat sessions found.',
+                      style: AppTypography.body(size: 13, color: AppColors.muted),
                     ),
-                    Text(
-                      'Personalized: ${widget.userName} • Supabase Telemetry',
-                      style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
-                    ),
-                  ],
+                  ),
+                )
+              else
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: _sessions.length,
+                    separatorBuilder: (_, __) => const Divider(),
+                    itemBuilder: (_, idx) {
+                      final session = _sessions[idx];
+                      final sId = session['id'] as String;
+                      final title = session['title'] ?? 'Clinical Consultation';
+                      final isCurrent = sId == _currentSessionId;
+                      return ListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+                        leading: Icon(
+                          isCurrent
+                              ? Icons.chat_bubble_rounded
+                              : Icons.chat_bubble_outline_rounded,
+                          size: 18,
+                          color: isCurrent ? AppColors.accent : AppColors.muted,
+                        ),
+                        title: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.body(
+                            size: 13.5,
+                            weight: isCurrent ? FontWeight.w700 : FontWeight.w500,
+                            color: AppColors.ink,
+                          ),
+                        ),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.delete_outline_rounded,
+                              size: 18, color: AppColors.subtle),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _deleteSession(sId);
+                          },
+                        ),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _loadSession(sId, title);
+                        },
+                      );
+                    },
+                  ),
                 ),
-              ),
             ],
           ),
-          backgroundColor: Colors.white,
-          elevation: 0.5,
-          actions: [
-            IconButton(
-              tooltip: 'Switch to Native Flutter Chat',
-              icon: const Icon(Icons.chat_bubble_outline, color: Color(0xFF475569)),
-              onPressed: () {
-                setState(() {
-                  _useEmbeddedWeb = false;
-                });
-              },
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isWide = MediaQuery.sizeOf(context).width >= 960;
+
+    if (kIsWeb && _useEmbeddedWeb && _viewType != null) {
+      return Scaffold(
+        backgroundColor: AppColors.background,
+        body: Column(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
+              decoration: const BoxDecoration(
+                color: AppColors.creamSoft,
+                border: Border(bottom: BorderSide(color: AppColors.stone)),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const StatusBadge(
+                    label: 'EMBEDDED WEB CHATBOT',
+                    tone: StatusTone.neutral,
+                  ),
+                  FilterChipPill(
+                    label: 'Switch to Native View',
+                    icon: Icons.chat_bubble_outline_rounded,
+                    active: true,
+                    onTap: () => setState(() => _useEmbeddedWeb = false),
+                  ),
+                ],
+              ),
             ),
-            IconButton(
-              tooltip: 'Reload Chatbot',
-              icon: const Icon(Icons.refresh, color: Color(0xFF475569)),
-              onPressed: () {
-                setState(() {
-                  _initWebIframe();
-                });
-              },
-            ),
+            Expanded(child: iframe_helper.buildChatbotIframe(_viewType!)),
           ],
         ),
-        body: HtmlElementView(viewType: _viewType!),
       );
     }
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF7FAFC),
-      appBar: AppBar(
-        title: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(6),
-              decoration: const BoxDecoration(
-                color: Color(0xFFEBF8FF),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(Icons.favorite, size: 20, color: Color(0xFF00A896)),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+      backgroundColor: AppColors.background,
+      body: PageContainer(
+        topPadding: 16,
+        bottomPadding: 20,
+        expandHeight: true,
+        child: isWide
+            ? Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    width: 300,
+                    child: _buildSidebar(),
+                  ),
+                  const SizedBox(width: 20),
+                  Expanded(child: _buildChatWorkspace(isWide: true)),
+                ],
+              )
+            : _buildChatWorkspace(isWide: false),
+      ),
+    );
+  }
+
+  Widget _buildSidebar() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        HoverCard(
+          backgroundColor: AppColors.cream,
+          borderColor: AppColors.stone,
+          borderRadius: 24,
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    _sessionTitle,
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF1A365D)),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    'TELEMETRY SCOPE',
+                    style: AppTypography.mono(
+                      size: 10.5,
+                      weight: FontWeight.w600,
+                      color: AppColors.subtle,
+                    ),
                   ),
-                  Text(
-                    'Personalized: ${widget.userName} • Supabase RAG',
-                    style: const TextStyle(fontSize: 11, color: Color(0xFF718096)),
+                  const StatusBadge(
+                    label: 'CONNECTED',
+                    tone: StatusTone.positive,
+                    showDot: true,
                   ),
                 ],
               ),
-            ),
-          ],
+              const SizedBox(height: 12),
+              Text(
+                widget.userName,
+                style: AppTypography.heading(size: 18, weight: FontWeight.w600),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Queries isolate readings and embeddings scoped strictly to your patient ID.',
+                style: AppTypography.body(size: 12.5, color: AppColors.muted),
+              ),
+              const SizedBox(height: 14),
+              PillButton(
+                label: 'Manage Clinical Files',
+                icon: Icons.upload_file_outlined,
+                variant: PillButtonVariant.outline,
+                compact: true,
+                fullWidth: true,
+                onPressed: _openDocumentsScreen,
+              ),
+            ],
+          ),
         ),
-        backgroundColor: Colors.white,
-        elevation: 0.5,
-        actions: [
-          if (kIsWeb)
-            IconButton(
-              tooltip: 'Switch to Embedded Web Chatbot',
-              icon: const Icon(Icons.web, color: Color(0xFF0284C7)),
-              onPressed: () {
-                setState(() {
-                  _useEmbeddedWeb = true;
-                });
-              },
+        const SizedBox(height: 16),
+        Expanded(
+          child: HoverCard(
+            borderRadius: 24,
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Conversations',
+                      style: AppTypography.heading(size: 15, weight: FontWeight.w600),
+                    ),
+                    IconButton(
+                      tooltip: 'Refresh sessions',
+                      onPressed: _loadSessions,
+                      icon: const Icon(Icons.refresh_rounded,
+                          size: 17, color: AppColors.muted),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                const Divider(),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: _sessionsLoading
+                      ? const Center(
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: AppColors.accent,
+                          ),
+                        )
+                      : _sessions.isEmpty
+                          ? Center(
+                              child: Text(
+                                'Your saved sessions will appear here.',
+                                textAlign: TextAlign.center,
+                                style: AppTypography.body(
+                                  size: 12.5,
+                                  color: AppColors.subtle,
+                                ),
+                              ),
+                            )
+                          : ListView.separated(
+                              itemCount: _sessions.length,
+                              separatorBuilder: (_, __) => const SizedBox(height: 4),
+                              itemBuilder: (_, idx) {
+                                final s = _sessions[idx];
+                                final sId = s['id'] as String;
+                                final title = s['title'] ?? 'Clinical Consultation';
+                                final active = sId == _currentSessionId;
+                                return InkWell(
+                                  onTap: () => _loadSession(sId, title),
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 9,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: active ? AppColors.cream : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(
+                                        color: active ? AppColors.stone : Colors.transparent,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.chat_bubble_outline_rounded,
+                                          size: 14,
+                                          color: active ? AppColors.accent : AppColors.subtle,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: AppTypography.body(
+                                              size: 12.5,
+                                              weight: active
+                                                  ? FontWeight.w700
+                                                  : FontWeight.w500,
+                                              color: AppColors.ink,
+                                            ),
+                                          ),
+                                        ),
+                                        InkWell(
+                                          onTap: () => _deleteSession(sId),
+                                          child: const Padding(
+                                            padding: EdgeInsets.all(2),
+                                            child: Icon(
+                                              Icons.close_rounded,
+                                              size: 14,
+                                              color: AppColors.subtle,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                ),
+              ],
             ),
-          IconButton(
-            tooltip: 'Clinical Documents',
-            icon: const Icon(Icons.file_copy_outlined, color: Color(0xFF00A896)),
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const ClinicalDocumentsScreen()),
-              );
-            },
           ),
-          IconButton(
-            tooltip: 'Sessions & History',
-            icon: const Icon(Icons.history, color: Color(0xFF4A5568)),
-            onPressed: _showSessionSelector,
-          ),
-          IconButton(
-            tooltip: 'New Conversation',
-            icon: const Icon(Icons.add, color: Color(0xFF4A5568)),
-            onPressed: _startNewSession,
-          ),
-        ],
-      ),
-      body: Column(
+        ),
+      ],
+    );
+  }
+
+  Widget _buildChatWorkspace({required bool isWide}) {
+    return HoverCard(
+      borderRadius: 24,
+      padding: EdgeInsets.zero,
+      child: Column(
         children: [
-          // Chat Messages List
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+            decoration: const BoxDecoration(
+              border: Border(bottom: BorderSide(color: AppColors.stone)),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _sessionTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.heading(size: 16, weight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'AST-validated SQL & pgvector retrieval',
+                        style: AppTypography.mono(size: 11, color: AppColors.subtle),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (kIsWeb && _viewType != null)
+                      FilterChipPill(
+                        label: 'Web View',
+                        icon: Icons.web_asset_rounded,
+                        active: false,
+                        onTap: () {
+                          setState(() {
+                            _useEmbeddedWeb = true;
+                            _initWebIframe();
+                          });
+                        },
+                      ),
+                    if (!isWide) ...[
+                      PillButton(
+                        label: 'Documents',
+                        icon: Icons.folder_outlined,
+                        variant: PillButtonVariant.outline,
+                        compact: true,
+                        onPressed: _openDocumentsScreen,
+                      ),
+                      PillButton(
+                        label: 'History',
+                        icon: Icons.history_rounded,
+                        variant: PillButtonVariant.outline,
+                        compact: true,
+                        onPressed: _showSessionSheet,
+                      ),
+                    ],
+                    PillButton(
+                      label: 'New Chat',
+                      icon: Icons.add_rounded,
+                      variant: PillButtonVariant.ink,
+                      compact: true,
+                      onPressed: _startNewSession,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
           Expanded(
             child: ListView.builder(
               controller: _scrollController,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 18),
               itemCount: _messages.length,
               itemBuilder: (context, index) {
-                final msg = _messages[index];
-                return _buildMessageBubble(msg);
+                return _buildMessageBubble(_messages[index]);
               },
             ),
           ),
-
-          // Suggested Prompts Chips
           if (_messages.length <= 2)
-            SizedBox(
-              height: 38,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                itemCount: _suggestedPrompts.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (ctx, i) {
-                  return ActionChip(
-                    label: Text(
-                      _suggestedPrompts[i],
-                      style: const TextStyle(fontSize: 11, color: Color(0xFF2B6CB0)),
-                    ),
-                    backgroundColor: Colors.white,
-                    side: const BorderSide(color: Color(0xFFCBD5E0)),
-                    onPressed: () => _sendMessage(_suggestedPrompts[i]),
+            Container(
+              padding: const EdgeInsets.fromLTRB(22, 4, 22, 12),
+              alignment: Alignment.centerLeft,
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: _suggestedPrompts.map((prompt) {
+                  return FilterChipPill(
+                    label: prompt,
+                    active: false,
+                    onTap: () => _sendMessage(prompt),
                   );
-                },
+                }).toList(),
               ),
             ),
-
           if (_isLoading)
             Padding(
-              padding: const EdgeInsets.all(8.0),
+              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 8),
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: const [
-                  SizedBox(
+                children: [
+                  const SizedBox(
                     width: 14,
                     height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF00A896)),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.accent,
+                    ),
                   ),
-                  SizedBox(width: 8),
-                  Text('Synthesizing your clinical records & guidelines...', style: TextStyle(fontSize: 11, color: Color(0xFF718096))),
+                  const SizedBox(width: 10),
+                  Text(
+                    'Synthesizing clinical records and cardiac telemetry...',
+                    style: AppTypography.body(size: 12, color: AppColors.muted),
+                  ),
                 ],
               ),
             ),
-
-          // Bottom Input Bar
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
             decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+              color: AppColors.creamSoft,
+              borderRadius: BorderRadius.vertical(bottom: Radius.circular(24)),
+              border: Border(top: BorderSide(color: AppColors.stone)),
             ),
-            child: SafeArea(
-              child: Row(
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.upload_file, color: Color(0xFF00A896)),
-                    tooltip: 'Upload Clinical Document',
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => const ClinicalDocumentsScreen()),
-                      );
-                    },
+            child: Row(
+              children: [
+                IconButton(
+                  tooltip: 'Upload Clinical Document',
+                  onPressed: _openDocumentsScreen,
+                  icon: const Icon(
+                    Icons.attach_file_rounded,
+                    size: 20,
+                    color: AppColors.muted,
                   ),
-                  Expanded(
-                    child: TextField(
-                      controller: _textController,
-                      textInputAction: TextInputAction.send,
-                      onSubmitted: _sendMessage,
-                      decoration: InputDecoration(
-                        hintText: 'Ask about your health records or conditions...',
-                        hintStyle: const TextStyle(color: Color(0xFFA0AEC0), fontSize: 13),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        filled: true,
-                        fillColor: const Color(0xFFF7FAFC),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(24),
-                          borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(24),
-                          borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                        ),
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: TextField(
+                    controller: _textController,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: _sendMessage,
+                    style: AppTypography.body(size: 14, color: AppColors.ink),
+                    decoration: InputDecoration(
+                      hintText: 'Ask about your heart rate history, resting BPM, or records...',
+                      filled: true,
+                      fillColor: AppColors.surface,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 12,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(999),
+                        borderSide: const BorderSide(color: AppColors.stone),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(999),
+                        borderSide: const BorderSide(color: AppColors.stone),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(999),
+                        borderSide: const BorderSide(color: AppColors.accent, width: 1.5),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  CircleAvatar(
-                    backgroundColor: const Color(0xFF00A896),
-                    child: IconButton(
-                      icon: const Icon(Icons.send, color: Colors.white, size: 18),
-                      onPressed: () => _sendMessage(_textController.text),
-                    ),
-                  ),
-                ],
-              ),
+                ),
+                const SizedBox(width: 10),
+                PillButton(
+                  label: 'Send',
+                  icon: Icons.arrow_upward_rounded,
+                  variant: PillButtonVariant.ink,
+                  onPressed: _isLoading ? null : () => _sendMessage(_textController.text),
+                ),
+              ],
             ),
           ),
         ],
@@ -564,156 +778,207 @@ class _AiChatScreenState extends State<AiChatScreen> {
     final isUser = msg.role == 'user';
     final timeStr = DateFormat('HH:mm').format(msg.timestamp);
 
-    // Extract sources
     final sources = msg.sources ?? [];
-    final personalSources = sources.where((s) => s is Map && s['is_personal_record'] == true).toList();
-    final generalSources = sources.where((s) => s is Map && s['is_personal_record'] != true).toList();
+    final personalSources =
+        sources.where((s) => s is Map && s['is_personal_record'] == true).toList();
+    final generalSources =
+        sources.where((s) => s is Map && s['is_personal_record'] != true).toList();
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(
-        crossAxisAlignment: isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        crossAxisAlignment:
+            isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
+            mainAxisAlignment:
+                isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (!isUser) ...[
-                const CircleAvatar(
-                  radius: 14,
-                  backgroundColor: Color(0xFFE6FFFA),
-                  child: Icon(Icons.health_and_safety, size: 16, color: Color(0xFF00A896)),
+                Container(
+                  width: 30,
+                  height: 30,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: AppColors.ink,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    'MW',
+                    style: AppTypography.mono(
+                      size: 10.5,
+                      weight: FontWeight.w600,
+                      color: AppColors.inkForeground,
+                    ),
+                  ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 10),
               ],
               Flexible(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: isUser ? const Color(0xFF1A365D) : Colors.white,
-                    borderRadius: BorderRadius.circular(14),
-                    border: isUser ? null : Border.all(color: const Color(0xFFE2E8F0)),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.02),
-                        blurRadius: 4,
-                        offset: const Offset(0, 2),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 680),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 14,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isUser ? AppColors.ink : AppColors.cream,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: isUser ? AppColors.ink : AppColors.stone,
                       ),
-                    ],
-                  ),
-                  child: isUser
-                      ? Text(msg.content, style: const TextStyle(color: Colors.white, fontSize: 13.5))
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            MarkdownBody(
-                              data: msg.content,
-                              styleSheet: MarkdownStyleSheet(
-                                p: const TextStyle(color: Color(0xFF2D3748), fontSize: 13.5, height: 1.4),
-                                strong: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1A365D)),
-                              ),
+                    ),
+                    child: isUser
+                        ? Text(
+                            msg.content,
+                            style: AppTypography.body(
+                              size: 14,
+                              color: AppColors.inkForeground,
                             ),
-
-                            // Personal Records Source Badges
-                            if (personalSources.isNotEmpty) ...[
-                              const SizedBox(height: 10),
-                              const Divider(height: 12),
-                              const Text(
-                                'CITED MEDICAL RECORDS:',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                  color: Color(0xFF00A896),
-                                  letterSpacing: 0.5,
+                          )
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              MarkdownBody(
+                                data: msg.content,
+                                styleSheet: MarkdownStyleSheet(
+                                  p: AppTypography.body(
+                                    size: 14,
+                                    color: AppColors.ink,
+                                    height: 1.55,
+                                  ),
+                                  strong: AppTypography.body(
+                                    size: 14,
+                                    weight: FontWeight.w700,
+                                    color: AppColors.ink,
+                                  ),
+                                  code: AppTypography.mono(
+                                    size: 12.5,
+                                    color: AppColors.ink,
+                                  ),
+                                  codeblockDecoration: BoxDecoration(
+                                    color: AppColors.surface,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: AppColors.stone),
+                                  ),
                                 ),
                               ),
-                              const SizedBox(height: 4),
-                              ...personalSources.map((s) {
-                                final sMap = s as Map<String, dynamic>;
-                                final fname = sMap['filename'] ?? sMap['title'] ?? 'Record';
-                                final chunkIdx = sMap['chunk_index'];
-                                final chunkStr = chunkIdx != null ? ' (Section ${chunkIdx + 1})' : '';
-                                return Container(
-                                  margin: const EdgeInsets.only(top: 4),
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFE6FFFA),
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(color: const Color(0xFF38B2AC).withOpacity(0.4)),
+                              if (personalSources.isNotEmpty) ...[
+                                const SizedBox(height: 12),
+                                const Divider(),
+                                const SizedBox(height: 8),
+                                Text(
+                                  'CITED MEDICAL RECORDS',
+                                  style: AppTypography.mono(
+                                    size: 10,
+                                    weight: FontWeight.w600,
+                                    color: AppColors.accentStrong,
                                   ),
-                                  child: Row(
-                                    children: [
-                                      const Icon(Icons.verified, size: 14, color: Color(0xFF00A896)),
-                                      const SizedBox(width: 6),
-                                      Expanded(
-                                        child: Text(
-                                          '📄 Grounded in your record: $fname$chunkStr',
-                                          style: const TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w600,
-                                            color: Color(0xFF234E52),
+                                ),
+                                const SizedBox(height: 6),
+                                ...personalSources.map((s) {
+                                  final sMap = s as Map<String, dynamic>;
+                                  final fname = sMap['filename'] ??
+                                      sMap['title'] ??
+                                      'Clinical Record';
+                                  final chunkIdx = sMap['chunk_index'];
+                                  final chunkStr = chunkIdx != null
+                                      ? ' (Section ${chunkIdx + 1})'
+                                      : '';
+                                  return Container(
+                                    margin: const EdgeInsets.only(top: 5),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.surface,
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: AppColors.positiveBorder,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        const Icon(
+                                          Icons.verified_outlined,
+                                          size: 14,
+                                          color: AppColors.positive,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            'Grounded in your record: $fname$chunkStr',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: AppTypography.body(
+                                              size: 12,
+                                              weight: FontWeight.w600,
+                                              color: AppColors.ink,
+                                            ),
                                           ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                }),
+                              ],
+                              if (generalSources.isNotEmpty) ...[
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: generalSources.map((g) {
+                                    final gMap = g as Map<String, dynamic>;
+                                    final title = gMap['title'] ??
+                                        gMap['source_title'] ??
+                                        'Clinical Guidelines';
+                                    return StatusBadge(
+                                      label: '$title',
+                                      icon: Icons.menu_book_outlined,
+                                      tone: StatusTone.neutral,
+                                    );
+                                  }).toList(),
+                                ),
+                              ],
+                              if (msg.intent == 'report' ||
+                                  msg.content.toLowerCase().contains('report')) ...[
+                                const SizedBox(height: 12),
+                                PillButton(
+                                  label: 'Open Reports Center',
+                                  icon: Icons.description_outlined,
+                                  compact: true,
+                                  variant: PillButtonVariant.ink,
+                                  onPressed: () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => EnhancedReportsScreen(
+                                          userName: widget.userName,
                                         ),
                                       ),
-                                    ],
-                                  ),
-                                );
-                              }),
-                            ],
-
-                            // General Clinical References
-                            if (generalSources.isNotEmpty) ...[
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 4,
-                                children: generalSources.map((g) {
-                                  final gMap = g as Map<String, dynamic>;
-                                  final title = gMap['title'] ?? gMap['source_title'] ?? 'Clinical Guidelines';
-                                  return Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFEDF2F7),
-                                      borderRadius: BorderRadius.circular(4),
-                                    ),
-                                    child: Text(
-                                      '📚 $title',
-                                      style: const TextStyle(fontSize: 10.5, color: Color(0xFF4A5568)),
-                                    ),
-                                  );
-                                }).toList(),
-                              ),
-                            ],
-
-                            // Quick Action for Reports
-                            if (msg.intent == 'report' || msg.content.toLowerCase().contains("report")) ...[
-                              const SizedBox(height: 10),
-                              ElevatedButton.icon(
-                                onPressed: () {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute(builder: (_) => EnhancedReportsScreen(userName: widget.userName)),
-                                  );
-                                },
-                                icon: const Icon(Icons.picture_as_pdf, size: 16),
-                                label: const Text('Open Reports Center', style: TextStyle(fontSize: 12)),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFF1A365D),
-                                  foregroundColor: Colors.white,
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                    );
+                                  },
                                 ),
-                              ),
+                              ],
                             ],
-                          ],
-                        ),
+                          ),
+                  ),
                 ),
               ),
             ],
           ),
           Padding(
-            padding: const EdgeInsets.only(top: 3, left: 36, right: 8),
-            child: Text(timeStr, style: const TextStyle(fontSize: 10, color: Color(0xFFA0AEC0))),
+            padding: EdgeInsets.only(
+              top: 4,
+              left: isUser ? 0 : 40,
+              right: isUser ? 4 : 0,
+            ),
+            child: Text(
+              timeStr,
+              style: AppTypography.mono(size: 10.5, color: AppColors.subtle),
+            ),
           ),
         ],
       ),
