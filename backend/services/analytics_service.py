@@ -78,9 +78,19 @@ class AnalyticsService:
         # Convert to DataFrame
         df = pd.DataFrame(readings)
 
-        # Ensure recorded_at datetime
+        # Normalize bpm column and recorded_at datetime (supports mixed ISO8601 strings with/without microseconds)
+        if "bpm" not in df.columns and "heart_rate" in df.columns:
+            df["bpm"] = df["heart_rate"]
+        elif "bpm" in df.columns and "heart_rate" in df.columns:
+            df["bpm"] = df["bpm"].fillna(df["heart_rate"])
+
         if "recorded_at" in df.columns:
-            df["dt"] = pd.to_datetime(df["recorded_at"], utc=True)
+            ts_series = df["recorded_at"]
+            if "created_at" in df.columns:
+                ts_series = ts_series.fillna(df["created_at"])
+            df["dt"] = pd.to_datetime(ts_series, format="mixed", utc=True, errors="coerce").fillna(now)
+        elif "created_at" in df.columns:
+            df["dt"] = pd.to_datetime(df["created_at"], format="mixed", utc=True, errors="coerce").fillna(now)
         else:
             df["dt"] = now
 

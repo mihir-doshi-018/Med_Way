@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../config/app_config.dart';
 import '../../services/backend_api_service.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
@@ -277,7 +278,9 @@ class _EnhancedReportsScreenState extends State<EnhancedReportsScreen> {
   }
 
   Future<void> _openUrl(String url) async {
-    final uri = Uri.parse(url);
+    final resolved =
+        url.startsWith('/') ? '${AppConfig.backendUrl}$url' : url;
+    final uri = Uri.parse(resolved);
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     }
@@ -616,7 +619,11 @@ class ReportDetailScreen extends StatelessWidget {
                   variant: PillButtonVariant.ink,
                   compact: true,
                   onPressed: () async {
-                    final uri = Uri.parse(downloadUrl);
+                    final String raw = downloadUrl.toString();
+                    final resolved = raw.startsWith('/')
+                        ? '${AppConfig.backendUrl}$raw'
+                        : raw;
+                    final uri = Uri.parse(resolved);
                     if (await canLaunchUrl(uri)) {
                       await launchUrl(uri, mode: LaunchMode.externalApplication);
                     }

@@ -34,10 +34,16 @@ async def chat_endpoint(
     4. Persist messages in Supabase (public.chatbot).
     """
     user_id = (user.user_id if user else None) or request.user_id or "00000000-0000-0000-0000-000000000000"
+    patient_name_hint = (
+        user.email.split("@")[0].capitalize()
+        if (user and user.email and "@" in user.email)
+        else None
+    )
     try:
         response = await rag_service.process_chat(
             user_id=user_id,
-            request=request
+            request=request,
+            patient_name_hint=patient_name_hint,
         )
         return response
     except Exception as e:

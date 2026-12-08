@@ -34,14 +34,15 @@ class BackendApiService {
     final url = Uri.parse('$_baseUrl/api/chat');
     final payload = {
       'message': message,
-      if (sessionId != null) 'session_id': sessionId,
+      if (sessionId != null && sessionId != 'offline-session')
+        'session_id': sessionId,
       if (effectiveUserId != null) 'user_id': effectiveUserId,
     };
 
     try {
       final response = await http
           .post(url, headers: _getHeaders(), body: jsonEncode(payload))
-          .timeout(const Duration(seconds: 120));
+          .timeout(const Duration(seconds: 180));
 
       if (response.statusCode == 200) {
         return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;

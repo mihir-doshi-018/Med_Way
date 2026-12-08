@@ -5,7 +5,9 @@ Manages database operations with service-role security and authenticated user is
 
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
+import json
 import os
+import tempfile
 import uuid
 import numpy as np
 from supabase import create_client, Client
@@ -20,7 +22,45 @@ class SupabaseService:
         self._mock_reports: Dict[str, Dict[str, Any]] = {}
         self._mock_sessions: Dict[str, Dict[str, Any]] = {}
         self._mock_messages: List[Dict[str, Any]] = []
+        self._chat_store_path = os.path.join(tempfile.gettempdir(), "medway_chat_history.json")
+        self._load_chat_store()
         self._initialize_client()
+
+    @staticmethod
+    def _is_valid_uuid(value: Optional[str]) -> bool:
+        if not value:
+            return False
+        try:
+            uuid.UUID(str(value))
+            return True
+        except ValueError:
+            return False
+
+    def _load_chat_store(self) -> None:
+        try:
+            if os.path.exists(self._chat_store_path):
+                with open(self._chat_store_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    sessions = data.get("sessions")
+                    messages = data.get("messages")
+                    if isinstance(sessions, dict):
+                        self._mock_sessions = sessions
+                    if isinstance(messages, list):
+                        self._mock_messages = messages
+        except Exception as e:
+            print(f"[SupabaseService] Notice loading local chat cache: {e}")
+
+    def _save_chat_store(self) -> None:
+        try:
+            payload = {
+                "sessions": self._mock_sessions,
+                "messages": self._mock_messages[-1500:],
+            }
+            with open(self._chat_store_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False)
+        except Exception as e:
+            print(f"[SupabaseService] Notice saving local chat cache: {e}")
 
     def _initialize_client(self):
         """Initializes the Supabase client using service role key or anon key."""
@@ -202,6 +242,7 @@ class SupabaseService:
             "updated_at": now
         }
         self._mock_sessions[session_id] = session_row
+        self._save_chat_store()
         if not self.client:
             return session_id
 
@@ -209,6 +250,29 @@ class SupabaseService:
             self.client.table("chat_sessions").insert(session_row).execute()
         except Exception as e:
             print(f"[SupabaseService] Notice saving session to db: {e}")
+        return session_id
+
+    async def ensure_chat_session(self, session_id: str, user_id: str, title: str = "Clinical Consultation") -> str:
+        now = datetime.now(timezone.utc).isoformat()
+        existing = self._mock_sessions.get(session_id)
+        if existing is None:
+            session_row = {
+                "id": session_id,
+                "user_id": user_id,
+                "title": title,
+                "created_at": now,
+                "updated_at": now,
+            }
+            self._mock_sessions[session_id] = session_row
+            self._save_chat_store()
+            if self.client and self._is_valid_uuid(session_id) and self._is_valid_uuid(user_id):
+                try:
+                    self.client.table("chat_sessions").insert(session_row).execute()
+                except Exception:
+                    pass
+        else:
+            existing["updated_at"] = now
+            self._save_chat_store()
         return session_id
 
     async def save_chat_message(
@@ -238,12 +302,27 @@ class SupabaseService:
         self._mock_messages.append(msg_row)
         if session_id in self._mock_sessions:
             self._mock_sessions[session_id]["updated_at"] = now
+        elif user_id:
+            clean_title = " ".join((content or "").strip().split())
+            fallback_title = (
+                (clean_title[:42] + ("..." if len(clean_title) > 42 else ""))
+                if role == "user" and clean_title
+                else "Clinical Consultation"
+            )
+            self._mock_sessions[session_id] = {
+                "id": session_id,
+                "user_id": user_id,
+                "title": fallback_title,
+                "created_at": now,
+                "updated_at": now,
+            }
+        self._save_chat_store()
 
-        if not self.client:
+        if not self.client or not self._is_valid_uuid(session_id):
             return msg_id
 
         # 1. Primary insert into public.chatbot (personalized to user)
-        if user_id:
+        if user_id and self._is_valid_uuid(user_id):
             try:
                 self.client.table("chatbot").insert({
                     "id": msg_id,
@@ -283,11 +362,22 @@ class SupabaseService:
         user_id: Optional[str] = None,
         limit: int = 50
     ) -> List[Dict[str, Any]]:
-        if not self.client:
-            return [m for m in self._mock_messages if m.get("session_id") == session_id][:limit]
+        local_msgs = [
+            m for m in self._mock_messages
+            if m.get("session_id") == session_id
+            and (not user_id or not m.get("user_id") or m.get("user_id") == user_id)
+        ]
 
-        # Try public.chatbot first
-        if user_id:
+        if not self.client or not self._is_valid_uuid(session_id):
+            return sorted(local_msgs, key=lambda x: str(x.get("created_at") or ""))[-limit:]
+
+        merged: Dict[str, Dict[str, Any]] = {}
+        for m in local_msgs:
+            if m.get("id"):
+                merged[str(m["id"])] = dict(m)
+
+        # Try public.chatbot
+        if user_id and self._is_valid_uuid(user_id):
             try:
                 res = (
                     self.client.table("chatbot")
@@ -298,8 +388,13 @@ class SupabaseService:
                     .limit(limit)
                     .execute()
                 )
-                if res.data:
-                    return res.data
+                for m in res.data or []:
+                    mid = str(m.get("id") or "")
+                    if mid in merged:
+                        existing = merged[mid]
+                        merged[mid] = {**m, "metadata": existing.get("metadata") or m.get("metadata") or {}}
+                    else:
+                        merged[mid] = m
             except Exception:
                 pass
 
@@ -312,25 +407,18 @@ class SupabaseService:
                 .limit(limit)
                 .execute()
             )
-            if res.data:
-                return res.data
+            for m in res.data or []:
+                mid = str(m.get("id") or "")
+                if mid in merged:
+                    existing = merged[mid]
+                    merged[mid] = {**existing, **m, "metadata": m.get("metadata") or existing.get("metadata") or {}}
+                else:
+                    merged[mid] = m
         except Exception:
             pass
 
-        return [m for m in self._mock_messages if m.get("session_id") == session_id][:limit]
-
-        try:
-            res = (
-                self.client.table("chat_messages")
-                .select("*")
-                .eq("session_id", session_id)
-                .order("created_at", desc=False)
-                .limit(limit)
-                .execute()
-            )
-            return res.data or []
-        except Exception:
-            return []
+        ordered = sorted(merged.values(), key=lambda x: str(x.get("created_at") or ""))
+        return ordered[:limit]
 
     async def update_user_heart_rate(
         self,
@@ -974,37 +1062,49 @@ class SupabaseService:
         return normalized
 
     async def get_user_chat_sessions(self, user_id: str, limit: int = 50) -> List[Dict[str, Any]]:
-        if not self.client:
-            user_sessions = [s for s in self._mock_sessions.values() if s.get("user_id") == user_id]
-            user_sessions.sort(key=lambda x: x.get("updated_at", ""), reverse=True)
-            return user_sessions[:limit]
-        try:
-            res = (
-                self.client.table("chat_sessions")
-                .select("*")
-                .eq("user_id", user_id)
-                .order("updated_at", desc=True)
-                .limit(limit)
-                .execute()
-            )
-            return res.data or []
-        except Exception as e:
-            print(f"[SupabaseService] Error listing chat sessions: {e}")
-            user_sessions = [s for s in self._mock_sessions.values() if s.get("user_id") == user_id]
-            user_sessions.sort(key=lambda x: x.get("updated_at", ""), reverse=True)
-            return user_sessions[:limit]
+        merged: Dict[str, Dict[str, Any]] = {
+            sid: dict(s)
+            for sid, s in self._mock_sessions.items()
+            if s.get("user_id") == user_id
+        }
+        if self.client and self._is_valid_uuid(user_id):
+            try:
+                res = (
+                    self.client.table("chat_sessions")
+                    .select("*")
+                    .eq("user_id", user_id)
+                    .order("updated_at", desc=True)
+                    .limit(limit)
+                    .execute()
+                )
+                for row in res.data or []:
+                    sid = row.get("id")
+                    if sid:
+                        merged[sid] = row
+            except Exception as e:
+                print(f"[SupabaseService] Error listing chat sessions: {e}")
+
+        sessions = list(merged.values())
+        sessions.sort(key=lambda x: str(x.get("updated_at") or x.get("created_at") or ""), reverse=True)
+        return sessions[:limit]
 
     async def delete_chat_session(self, session_id: str, user_id: str) -> bool:
         if session_id in self._mock_sessions:
             del self._mock_sessions[session_id]
         self._mock_messages = [m for m in self._mock_messages if m.get("session_id") != session_id]
+        self._save_chat_store()
 
-        if not self.client:
+        if not self.client or not self._is_valid_uuid(session_id) or not self._is_valid_uuid(user_id):
             return True
         try:
-            self.client.table("chatbot").delete().eq("session_id", session_id).eq("user_id", user_id).execute()
-            self.client.table("chat_messages").delete().eq("session_id", session_id).execute()
-            self.client.table("chat_sessions").delete().eq("id", session_id).eq("user_id", user_id).execute()
+            for tbl, col in [("chatbot", "session_id"), ("chat_messages", "session_id"), ("chat_sessions", "id")]:
+                try:
+                    q = self.client.table(tbl).delete().eq(col, session_id)
+                    if tbl != "chat_messages":
+                        q = q.eq("user_id", user_id)
+                    q.execute()
+                except Exception:
+                    pass
             return True
         except Exception as e:
             print(f"[SupabaseService] Error deleting session: {e}")

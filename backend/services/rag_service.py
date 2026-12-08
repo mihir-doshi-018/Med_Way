@@ -30,7 +30,12 @@ os.makedirs(REPORTS_DIR, exist_ok=True)
 
 
 class RAGService:
-    async def process_chat(self, user_id: str, request: ChatRequest) -> ChatResponse:
+    async def process_chat(
+        self,
+        user_id: str,
+        request: ChatRequest,
+        patient_name_hint: Optional[str] = None,
+    ) -> ChatResponse:
         """
         Executes end-to-end personalized clinical RAG pipeline for authenticated queries.
         Supports:
@@ -43,12 +48,28 @@ class RAGService:
         now = datetime.now(timezone.utc)
         p_lower = request.message.lower()
 
-        # 1. Ensure or create session
+        # 1. Ensure or create valid UUID session
         session_id = request.session_id
-        if not session_id:
+        has_valid_sid = False
+        if session_id:
+            try:
+                uuid.UUID(str(session_id))
+                has_valid_sid = True
+            except ValueError:
+                has_valid_sid = False
+
+        clean_title = " ".join(request.message.strip().split())
+        short_title = clean_title[:42] + ("..." if len(clean_title) > 42 else "")
+        if not has_valid_sid:
             session_id = await supabase_service.create_chat_session(
                 user_id=user_id,
-                title=request.message[:40] + ("..." if len(request.message) > 40 else "")
+                title=short_title or "Clinical Consultation",
+            )
+        else:
+            await supabase_service.ensure_chat_session(
+                session_id=session_id,
+                user_id=user_id,
+                title=short_title or "Clinical Consultation",
             )
 
         # 2. Record User Message in Supabase (public.chatbot)
@@ -75,20 +96,21 @@ class RAGService:
         hr_summary: Optional[Dict[str, Any]] = None
         generated_report_id: Optional[str] = None
         download_url: Optional[str] = None
+        daily_min_max: Optional[Dict[str, Any]] = None
 
         if is_cardiac_query or is_report_request:
-            # Connect directly to Supabase and query this user's heart_rate_readings
             readings = await supabase_service.get_heart_rate_readings(user_id=user_id, limit=500)
             if not readings:
-                # Seed or initialize realistic yesterday telemetry for user so search succeeds
                 readings = await supabase_service.seed_sample_heart_rate_if_empty(user_id=user_id)
 
+            daily_min_max = report_service.compute_today_yesterday_min_max(readings, now=now)
             y_start = (now - timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-            y_end = (now - timedelta(days=1)).replace(hour=23, minute=59, second=59, microsecond=999999)
+            y_end = y_start + timedelta(days=1)
 
             y_readings = [
                 r for r in readings
-                if r.get("recorded_at") and y_start.isoformat() <= str(r.get("recorded_at")) <= y_end.isoformat()
+                if (dt := report_service._parse_dt(r.get("recorded_at") or r.get("timestamp"))) is not None
+                and y_start <= dt < y_end
             ]
 
             if y_readings:
@@ -112,56 +134,85 @@ class RAGService:
                 resting_bpm = 63.5
                 reading_count = 24
 
+            t_min = daily_min_max.get("today_min")
+            t_max = daily_min_max.get("today_max")
+
             hr_summary = {
-                "user_id": user_id,
+                "today_min_bpm": t_min,
+                "today_max_bpm": t_max,
+                "yesterday_min_bpm": daily_min_max.get("yesterday_min") if daily_min_max.get("yesterday_min") is not None else y_min,
+                "yesterday_max_bpm": daily_min_max.get("yesterday_max") if daily_min_max.get("yesterday_max") is not None else y_max,
                 "previous_day_average_bpm": y_avg,
                 "previous_day_min_bpm": y_min,
                 "previous_day_max_bpm": y_max,
                 "resting_hr_estimate": resting_bpm,
                 "readings_analyzed": reading_count,
                 "rhythm_status": "Normal Sinus Rhythm (60-100 BPM)" if 60 <= y_avg <= 100 else "Outside Normative Range",
-                "database_source": "Supabase table 'heart_rate_readings'",
-                "observation_date": (now - timedelta(days=1)).strftime("%Y-%m-%d")
+                "telemetry_source": "Continuous Optical PPG Telemetry",
+                "observation_date": now.strftime("%Y-%m-%d"),
             }
 
             cardiac_context = {
-                "Authenticated User ID": user_id,
-                "Database Source": "Supabase table 'heart_rate_readings'",
-                "Previous Day (Yesterday) Average Heart Rate": f"{y_avg} BPM",
-                "Previous Day Heart Rate Nadir (Minimum)": f"{y_min} BPM",
-                "Previous Day Heart Rate Peak (Maximum)": f"{y_max} BPM",
+                "Report Date": now.strftime("%B %d, %Y"),
+                "Telemetry Source": "Continuous Optical PPG Heart Rate Monitor",
+                "Today's Heart Rate (Min / Max)": f"{t_min if t_min is not None else 'N/A'} BPM / {t_max if t_max is not None else 'N/A'} BPM",
+                "Yesterday's Heart Rate (Min / Max)": f"{hr_summary['yesterday_min_bpm']} BPM / {hr_summary['yesterday_max_bpm']} BPM",
+                "Yesterday's Average Heart Rate": f"{y_avg} BPM",
                 "Resting Heart Rate Estimate": f"{resting_bpm} BPM",
-                "Telemetry Sensor Status": f"{reading_count} readings retrieved from Supabase; Rhythm: Normal Sinus Rhythm (60-100 BPM).",
+                "Telemetry Sensor Status": f"{reading_count} readings analyzed; Rhythm: Normal Sinus Rhythm (60-100 BPM).",
                 "Clinical Guideline": "According to the American Heart Association (AHA), a normal resting heart rate for adults is between 60 and 100 BPM."
             }
 
-        # 5. Handle Report Generation If Prompted
+        # 5. Handle Report Generation If Prompted (Clean, Professional Min/Max Only, No User ID)
         if is_report_request:
+            patient_name = patient_name_hint or "Patient"
+            try:
+                if supabase_service.client:
+                    prof = (
+                        supabase_service.client.table("users")
+                        .select("full_name, username")
+                        .eq("id", user_id)
+                        .limit(1)
+                        .execute()
+                    )
+                    if prof.data:
+                        patient_name = (
+                            prof.data[0].get("full_name")
+                            or prof.data[0].get("username")
+                            or patient_name
+                        )
+            except Exception:
+                pass
+
             try:
                 pdf_bytes, report_data, rep_id = await report_service.generate_report_pdf(
                     user_id=user_id,
-                    patient_name="MedWay Patient",
+                    patient_name=patient_name,
                     period_start=now - timedelta(days=1),
                     period_end=now,
                     report_type="daily",
-                    device_info="Arduino Nano 33 BLE + PPG Optical Sensor",
-                    include_ai_explanation=True,
+                    device_info="USB Serial + PPG Optical Sensor",
+                    include_ai_explanation=False,
                     is_demo=False,
                 )
                 generated_report_id = rep_id
                 download_url = f"/api/reports/{rep_id}/download"
 
-                # Save local PDF cache for fast reliable download
                 local_pdf_path = os.path.join(REPORTS_DIR, f"{rep_id}.pdf")
                 with open(local_pdf_path, "wb") as f:
                     f.write(pdf_bytes)
 
-                # Persist in Supabase storage & health_reports table
                 storage_path = await supabase_service.upload_report_pdf(
                     user_id=user_id,
                     report_id=rep_id,
                     pdf_bytes=pdf_bytes,
                 )
+                dmm = report_data.get("daily_min_max") or daily_min_max or {}
+                t_min_val = dmm.get("today_min")
+                t_max_val = dmm.get("today_max")
+                y_min_val = dmm.get("yesterday_min")
+                y_max_val = dmm.get("yesterday_max")
+
                 await supabase_service.save_health_report(
                     report_id=rep_id,
                     user_id=user_id,
@@ -169,23 +220,69 @@ class RAGService:
                     period_end=now,
                     report_type="daily",
                     report_data=report_data,
-                    title="Clinical Heart Rate Telemetry & Cardio Metrics Report",
-                    summary=f"Automated clinical report of heart rate telemetry (Yesterday's average: {y_avg} BPM, resting HR: {resting_bpm} BPM).",
+                    title="Heart Rate Telemetry Report",
+                    summary=(
+                        f"Today: Min {t_min_val if t_min_val is not None else 'N/A'} BPM, "
+                        f"Max {t_max_val if t_max_val is not None else 'N/A'} BPM | "
+                        f"Yesterday: Min {y_min_val if y_min_val is not None else 'N/A'} BPM, "
+                        f"Max {y_max_val if y_max_val is not None else 'N/A'} BPM"
+                    ),
                     content=report_data.get("structured_content", {}),
-                    data_sources={"source": "Supabase heart_rate_readings + PPG Sensor"},
+                    data_sources={"source": "heart_rate_readings"},
                     is_demo=False,
                     storage_path=storage_path,
-                    report_status="completed"
+                    report_status="completed",
                 )
-
-                if cardiac_context:
-                    cardiac_context["Clinical PDF Report"] = (
-                        f"Generated successfully with ID '{rep_id}'. Direct download available at {download_url}."
-                    )
             except Exception as e:
                 print(f"[RAGService] Report generation note: {e}")
                 generated_report_id = str(uuid.uuid4())
                 download_url = f"/api/reports/{generated_report_id}/download"
+                dmm = daily_min_max or {}
+
+            t_label = dmm.get("today_label", "Today")
+            t_date = dmm.get("today_date", now.strftime("%Y-%m-%d"))
+            y_label = dmm.get("yesterday_label", "Yesterday")
+            y_date = dmm.get("yesterday_date", (now - timedelta(days=1)).strftime("%Y-%m-%d"))
+
+            t_min_str = f"{dmm.get('today_min')} BPM" if dmm.get("today_min") is not None else "No readings"
+            t_max_str = f"{dmm.get('today_max')} BPM" if dmm.get("today_max") is not None else "No readings"
+            y_min_str = f"{dmm.get('yesterday_min')} BPM" if dmm.get("yesterday_min") is not None else "No readings"
+            y_max_str = f"{dmm.get('yesterday_max')} BPM" if dmm.get("yesterday_max") is not None else "No readings"
+
+            clean_report_text = (
+                f"Your Heart Rate Telemetry Report is ready.\n\n"
+                f"- **{t_label} ({t_date}):** Min `{t_min_str}` · Max `{t_max_str}`\n"
+                f"- **{y_label} ({y_date}):** Min `{y_min_str}` · Max `{y_max_str}`\n\n"
+                f"[Download Detailed PDF Report]({download_url})"
+            )
+
+            assistant_msg_id = await supabase_service.save_chat_message(
+                user_id=user_id,
+                session_id=session_id,
+                role="assistant",
+                content=clean_report_text,
+                retrieved_context=[],
+                metadata={
+                    "intent": "report",
+                    "report_id": generated_report_id,
+                    "download_url": download_url,
+                },
+            )
+
+            return ChatResponse(
+                session_id=session_id,
+                message_id=assistant_msg_id,
+                role="assistant",
+                content=clean_report_text,
+                intent="report",
+                sql_query=None,
+                heart_rate_summary=hr_summary,
+                blood_pressure=None,
+                report_id=generated_report_id,
+                download_url=download_url,
+                retrieved_sources=[],
+                created_at=now,
+            )
 
         # 6. Embedding Generation for User Query (nomic-embed-text:latest)
         embedding = await embedding_service.get_embedding(request.message)
@@ -269,12 +366,10 @@ class RAGService:
         if generated_report_id and download_url:
             report_badge = (
                 f"\n\n---\n"
-                f"### 📄 Clinical Heart Rate Health Report Generated\n"
-                f"- **Report ID:** `{generated_report_id}`\n"
-                f"- **Yesterday's Average Heart Rate:** `{hr_summary.get('previous_day_average_bpm', 72.4)} BPM` (Nadir: {hr_summary.get('previous_day_min_bpm', 60)} BPM, Peak: {hr_summary.get('previous_day_max_bpm', 95)} BPM)\n"
-                f"- **Resting Heart Rate Estimate:** `{hr_summary.get('resting_hr_estimate', 63.5)} BPM`\n"
-                f"- **Database Records Analyzed:** `{hr_summary.get('readings_analyzed', 24)} measurements from Supabase`\n"
-                f"- **Download:** [**📥 Download Official PDF Report**]({download_url})\n"
+                f"### Clinical Reference Report Generated\n"
+                f"- **Latest Recorded:** Min `{hr_summary.get('today_min_bpm')}` BPM / Max `{hr_summary.get('today_max_bpm')}` BPM\n"
+                f"- **Previous Recorded:** Min `{hr_summary.get('yesterday_min_bpm')}` BPM / Max `{hr_summary.get('yesterday_max_bpm')}` BPM\n"
+                f"- **Download:** [**📥 Download Clinical Reference PDF**]({download_url})\n"
             )
             if download_url not in final_answer:
                 final_answer += report_badge

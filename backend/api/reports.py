@@ -63,18 +63,23 @@ async def generate_report_endpoint(
     structured_content = report_data.get("structured_content", {})
     effective_is_demo = report_data.get("is_demo", request.is_demo)
 
-    # 2. Upload to Private Storage
+    # 2. Save local PDF cache & Upload to Private Storage
+    local_pdf_path = os.path.join(REPORTS_DIR, f"{report_id}.pdf")
+    with open(local_pdf_path, "wb") as f:
+        f.write(pdf_bytes)
+
     storage_path = await supabase_service.upload_report_pdf(
         user_id=current_user.user_id,
         report_id=report_id,
         pdf_bytes=pdf_bytes,
     )
 
-    # 3. Create Signed URL for Secure Access
+    # 3. Create Signed URL or fallback direct download path
     signed_url = await supabase_service.create_report_signed_url(
         storage_path=storage_path,
         expires_in=7200  # 2 hours valid
     )
+    effective_download_url = signed_url or f"/api/reports/{report_id}/download"
 
     # 4. Save metadata in health_reports table
     report_title = structured_content.get("title", f"Clinical {request.report_type.capitalize()} Health Report")
@@ -125,7 +130,7 @@ async def generate_report_endpoint(
         is_demo=effective_is_demo,
         report_data=report_data,
         storage_path=storage_path,
-        download_url=signed_url,
+        download_url=effective_download_url,
         report_status="completed",
         created_at=now,
     )
@@ -144,6 +149,7 @@ async def list_user_reports(
         signed_url = None
         if storage_path:
             signed_url = await supabase_service.create_report_signed_url(storage_path)
+        effective_download_url = signed_url or f"/api/reports/{r['id']}/download"
 
         p_start = r.get("period_start")
         p_end = r.get("period_end")
@@ -163,7 +169,7 @@ async def list_user_reports(
                 is_demo=bool(r.get("is_demo", False)),
                 report_data=r.get("report_data", {}),
                 storage_path=storage_path,
-                download_url=signed_url,
+                download_url=effective_download_url,
                 report_status=r.get("report_status", "completed"),
                 created_at=datetime.fromisoformat(c_at) if isinstance(c_at, str) else (c_at or datetime.now(timezone.utc)),
             )
@@ -194,6 +200,7 @@ async def get_report_by_id(
     signed_url = None
     if storage_path:
         signed_url = await supabase_service.create_report_signed_url(storage_path)
+    effective_download_url = signed_url or f"/api/reports/{r['id']}/download"
 
     p_start = r.get("period_start")
     p_end = r.get("period_end")
@@ -212,7 +219,7 @@ async def get_report_by_id(
         is_demo=bool(r.get("is_demo", False)),
         report_data=r.get("report_data", {}),
         storage_path=storage_path,
-        download_url=signed_url,
+        download_url=effective_download_url,
         report_status=r.get("report_status", "completed"),
         created_at=datetime.fromisoformat(c_at) if isinstance(c_at, str) else (c_at or datetime.now(timezone.utc)),
     )
@@ -271,15 +278,15 @@ async def download_report_pdf(
         )
 
     # Fallback to Supabase / On-the-fly Generation
-    user_id = user.user_id if user else "00000000-0000-0000-0000-000000000000"
+    user_id = user.user_id if user else "00000000-0000-0000-0000-000000000002"
     now = datetime.now(timezone.utc)
     pdf_bytes, _, _ = await report_service.generate_report_pdf(
         user_id=user_id,
-        patient_name="MedWay Patient",
+        patient_name="Patient",
         period_start=now - timedelta(days=1),
         period_end=now,
         report_type="daily",
-        include_ai_explanation=True,
+        include_ai_explanation=False,
         is_demo=False
     )
     with open(local_path, "wb") as f:

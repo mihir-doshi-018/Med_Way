@@ -90,7 +90,7 @@ class LLMService:
         system_instruction = (
             "You are MedWay's Clinical AI Assistant, an advanced healthcare Retrieval-Augmented Generation (RAG) assistant specialized in ambulatory heart rate telemetry, cardiac monitoring, and medical record synthesis.\n\n"
             "CRITICAL RULES:\n"
-            "1. Heart Rate Telemetry & Supabase Records: If 'PATIENT'S REAL-TIME CARDIAC TELEMETRY & CLINICAL VITALS' is provided above, directly answer user inquiries regarding their previous day heart rate (yesterday's average BPM, min nadir, peak max, resting BPM). State the exact numbers retrieved from Supabase clearly and interpret them according to American Heart Association (AHA) standards (Normal adult resting range: 60-100 BPM).\n"
+            "1. Heart Rate Telemetry: If 'PATIENT'S REAL-TIME CARDIAC TELEMETRY & CLINICAL VITALS' is provided above, directly answer user inquiries regarding their heart rate (average BPM, min nadir, peak max, resting BPM). State the exact numbers clearly and interpret them according to American Heart Association (AHA) standards (Normal adult resting range: 60-100 BPM). Never mention internal database tables, SQL, or Supabase in your response.\n"
             "2. Grounding in Personal Records: If patient medical records are provided, prioritize them for clinical history, medications, and conditions. Cite using [Source: <filename>].\n"
             "3. Report Requests: If the user asked to generate a report, summarize the heart rate telemetry metrics clearly, give clinical context, and note that their official clinical PDF report has been compiled.\n"
             "4. Educational Boundary: Provide objective, educational health literacy information. Never prescribe changes to therapies without direct physician consultation.\n"
@@ -113,9 +113,10 @@ class LLMService:
                     {"role": "user", "content": user_content}
                 ],
                 "stream": False,
-                "options": {"temperature": 0.2}
+                "keep_alive": "15m",
+                "options": {"temperature": 0.2, "num_predict": 450}
             }
-            async with httpx.AsyncClient(timeout=120.0) as client:
+            async with httpx.AsyncClient(timeout=75.0) as client:
                 resp = await client.post(ollama_url, json=body)
                 if resp.status_code == 200:
                     data = resp.json()
@@ -307,7 +308,8 @@ class LLMService:
                     {"role": "user", "content": user_content}
                 ],
                 "stream": False,
-                "options": {"temperature": 0.2}
+                "keep_alive": "15m",
+                "options": {"temperature": 0.2, "num_predict": 450}
             }
             async with httpx.AsyncClient(timeout=45.0) as client:
                 resp = await client.post(ollama_url, json=body)

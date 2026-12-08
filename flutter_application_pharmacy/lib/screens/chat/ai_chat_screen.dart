@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../config/app_config.dart';
 import '../../services/backend_api_service.dart';
 import '../../theme/app_theme.dart';
@@ -17,6 +18,7 @@ class ChatMessageItem {
   final String content;
   final DateTime timestamp;
   final String? intent;
+  final String? downloadUrl;
   final List<dynamic>? sources;
   final Map<String, dynamic>? heartRateSummary;
 
@@ -25,6 +27,7 @@ class ChatMessageItem {
     required this.content,
     required this.timestamp,
     this.intent,
+    this.downloadUrl,
     this.sources,
     this.heartRateSummary,
   });
@@ -142,11 +145,11 @@ class _AiChatScreenState extends State<AiChatScreen> {
     try {
       final res = await BackendApiService.sendChatMessage(
         message: text.trim(),
-        sessionId: _currentSessionId,
+        sessionId: _currentSessionId == 'offline-session' ? null : _currentSessionId,
       );
 
       final nextSessionId = res['session_id'] as String?;
-      if (nextSessionId != null && nextSessionId != _currentSessionId) {
+      if (nextSessionId != null && nextSessionId != 'offline-session') {
         _currentSessionId = nextSessionId;
         _loadSessions();
       }
@@ -156,6 +159,7 @@ class _AiChatScreenState extends State<AiChatScreen> {
         content: res['content'] ?? res['answer'] ?? 'No response generated.',
         timestamp: DateTime.now(),
         intent: res['intent'],
+        downloadUrl: res['download_url'] as String?,
         sources: res['sources'] ?? res['retrieved_sources'],
         heartRateSummary: res['heart_rate_summary'],
       );
@@ -202,6 +206,16 @@ class _AiChatScreenState extends State<AiChatScreen> {
     });
   }
 
+  DateTime _parseUtcToLocal(dynamic raw) {
+    final s = raw?.toString().trim() ?? '';
+    if (s.isEmpty) return DateTime.now();
+    final hasTz = s.endsWith('Z') ||
+        s.endsWith('z') ||
+        RegExp(r'[+-]\d{2}:?\d{2}$').hasMatch(s);
+    final parsed = DateTime.tryParse(hasTz ? s : '${s}Z');
+    return parsed?.toLocal() ?? DateTime.now();
+  }
+
   Future<void> _loadSession(String sessionId, String title) async {
     setState(() {
       _isLoading = true;
@@ -212,15 +226,25 @@ class _AiChatScreenState extends State<AiChatScreen> {
 
     final messages = await BackendApiService.getChatSessionMessages(sessionId);
     if (mounted) {
+      final reportUrlRegex = RegExp(r'(/api/reports/[A-Za-z0-9\-]+/download)');
       setState(() {
         for (final m in messages) {
+          final meta = m['metadata'] as Map<String, dynamic>?;
+          final msgContent = (m['content'] ?? m['message'] ?? '').toString();
+          final metaUrl = meta?['download_url'] as String?;
+          final fallbackMatch = reportUrlRegex.firstMatch(msgContent);
+          final resolvedDownloadUrl = (metaUrl != null && metaUrl.isNotEmpty)
+              ? metaUrl
+              : fallbackMatch?.group(1);
+
           _messages.add(
             ChatMessageItem(
               role: m['role'] ?? 'assistant',
-              content: m['content'] ?? m['message'] ?? '',
-              timestamp:
-                  DateTime.tryParse(m['created_at'] ?? '') ?? DateTime.now(),
-              sources: m['metadata']?['retrieved_context'],
+              content: msgContent,
+              timestamp: _parseUtcToLocal(m['created_at']),
+              intent: meta?['intent'] as String?,
+              downloadUrl: resolvedDownloadUrl,
+              sources: meta?['retrieved_context'],
             ),
           );
         }
@@ -245,6 +269,21 @@ class _AiChatScreenState extends State<AiChatScreen> {
       await _startNewSession();
     }
     await _loadSessions();
+  }
+
+  Future<void> _downloadReportUrl(String rawUrl) async {
+    final resolved =
+        rawUrl.startsWith('/') ? '${AppConfig.backendUrl}$rawUrl' : rawUrl;
+    final uri = Uri.parse(resolved);
+    final launched = await launchUrl(
+      uri,
+      mode: LaunchMode.externalApplication,
+    );
+    if (!launched && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not open download link: $resolved')),
+      );
+    }
   }
 
   void _openDocumentsScreen() {
@@ -776,7 +815,7 @@ class _AiChatScreenState extends State<AiChatScreen> {
 
   Widget _buildMessageBubble(ChatMessageItem msg) {
     final isUser = msg.role == 'user';
-    final timeStr = DateFormat('HH:mm').format(msg.timestamp);
+    final timeStr = DateFormat('HH:mm').format(msg.timestamp.toLocal());
 
     final sources = msg.sources ?? [];
     final personalSources =
@@ -843,6 +882,11 @@ class _AiChatScreenState extends State<AiChatScreen> {
                             children: [
                               MarkdownBody(
                                 data: msg.content,
+                                onTapLink: (text, href, title) {
+                                  if (href != null && href.isNotEmpty) {
+                                    _downloadReportUrl(href);
+                                  }
+                                },
                                 styleSheet: MarkdownStyleSheet(
                                   p: AppTypography.body(
                                     size: 14,
@@ -943,23 +987,41 @@ class _AiChatScreenState extends State<AiChatScreen> {
                                   }).toList(),
                                 ),
                               ],
-                              if (msg.intent == 'report' ||
+                              if (msg.downloadUrl != null ||
+                                  msg.intent == 'report' ||
                                   msg.content.toLowerCase().contains('report')) ...[
                                 const SizedBox(height: 12),
-                                PillButton(
-                                  label: 'Open Reports Center',
-                                  icon: Icons.description_outlined,
-                                  compact: true,
-                                  variant: PillButtonVariant.ink,
-                                  onPressed: () {
-                                    Navigator.of(context).push(
-                                      MaterialPageRoute(
-                                        builder: (_) => EnhancedReportsScreen(
-                                          userName: widget.userName,
-                                        ),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    if (msg.downloadUrl != null)
+                                      PillButton(
+                                        label: 'Download PDF',
+                                        icon: Icons.download_rounded,
+                                        compact: true,
+                                        variant: PillButtonVariant.ink,
+                                        onPressed: () =>
+                                            _downloadReportUrl(msg.downloadUrl!),
                                       ),
-                                    );
-                                  },
+                                    PillButton(
+                                      label: 'Open Reports Center',
+                                      icon: Icons.description_outlined,
+                                      compact: true,
+                                      variant: msg.downloadUrl != null
+                                          ? PillButtonVariant.outline
+                                          : PillButtonVariant.ink,
+                                      onPressed: () {
+                                        Navigator.of(context).push(
+                                          MaterialPageRoute(
+                                            builder: (_) => EnhancedReportsScreen(
+                                              userName: widget.userName,
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ],
                                 ),
                               ],
                             ],
