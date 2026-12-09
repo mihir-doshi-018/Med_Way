@@ -289,6 +289,22 @@ Generated via `POST /api/reports/generate` or directly inside the AI Clinical As
 - **Supabase Project** (URL, anon/publishable key, service role key, database URL, and JWT secret)
 - *(Optional for physical sensor)* **Arduino IDE**, **Arduino Nano 33 BLE**, and **DFRobot Gravity PPG (`SEN0203`)**
 
+### Quick Clone & Fresh Laptop Bootstrap (Windows PowerShell)
+
+If you are starting from a fresh clone of this repository, run the following commands once to recreate the Python virtual environment, `.env`, and Flutter dependencies:
+
+```powershell
+git clone https://github.com/mihir-doshi-018/Med_Way.git
+cd Med_Way
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt matplotlib
+copy .env.example .env
+cd flutter_application_pharmacy
+flutter pub get
+```
+
+Then return to the repository root (`cd ..`) and follow the configuration and launch steps below.
+
 ### Step 1: Initialize Supabase Database
 
 1. Open your Supabase project's **SQL Editor**.
