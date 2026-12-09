@@ -524,12 +524,12 @@ class _HealthDashboardScreenState extends State<HealthDashboardScreen>
                   ),
                 ],
               ),
-              StatusBadge(
-                label: 'NOISE FILTERED: ${_sensorService.noiseRejectedInBatch}',
-                tone: _sensorService.noiseRejectedInBatch > 0
-                    ? StatusTone.warning
-                    : StatusTone.neutral,
-              ),
+              // StatusBadge(
+              //   label: 'NOISE FILTERED: ${_sensorService.noiseRejectedInBatch}',
+              //   tone: _sensorService.noiseRejectedInBatch > 0
+              //       ? StatusTone.warning
+              //       : StatusTone.neutral,
+              // ),
             ],
           ),
           const SizedBox(height: 12),
